@@ -122,6 +122,7 @@ Since 23.10.2026 (not deployed yet) a student may ask for feedback **twice per q
 
 **Attempts (function).**
 
+- **Second attempt: earlier feedback goes along (03.11.2026).** The request to formativ carries `frueher` = `[{id, status, hinweis}]` of the previous attempt (`formativ.earlierFeedback`, taken from the stored `previous.result`; real verdicts only, hint ≤ 480 characters, at most 6). No text, no name. formativ (SCHEMA §1b) then writes a hint that starts at the change and does not repeat the earlier question. The first attempt sends no `frueher`. formativ must be deployed first: the old service rejects the unknown field with 400.
 - An attempt counts once its result is stored. A technical failure, a quota error or a timeout gives it back, as before.
 - A further attempt needs a **changed text**: the SHA-256 of the plain text (`textHash`) must differ from the latest attempt's. Otherwise code `unchanged`, nothing is sent and nothing counts.
 - While a request runs, the slot is blocked: the first one as `{state: 'pending', at}`, a further one as the stored entry plus `pendingAt`. Older than 2 minutes counts as crashed and is free again. A blocked slot answers `conflict` («wird gerade erstellt»).

@@ -129,6 +129,14 @@ test('same question id in two sub-assignments are separate slots', () => {
     assert.notEqual(f.slotKey('A', 'q1'), f.slotKey('B', 'q1'));
 });
 
+test('earlierFeedback passes real verdicts only, trimmed to the request shape', () => {
+    assert.equal(f.earlierFeedback(null), null);
+    assert.equal(f.earlierFeedback({ kriterien: [{ id: 'k1', status: 'nicht_beurteilbar', hinweis: '', grund: 'grundlage_fehlt' }] }), null);
+    const r = f.earlierFeedback({ kriterien: [{ id: 'k1', label: 'L', status: 'fehlt', hinweis: 'x'.repeat(600), beleg: 'b', grund: null }] });
+    assert.deepEqual(Object.keys(r[0]), ['id', 'status', 'hinweis']);
+    assert.equal(r[0].hinweis.length, 480);
+});
+
 test('pseudonym is stable per student and depends on the secret', () => {
     assert.equal(f.pseudonym('k1', 's'), f.pseudonym('k1', 's'));
     assert.notEqual(f.pseudonym('k1', 's'), f.pseudonym('k2', 's'));
@@ -275,6 +283,9 @@ for (const S of STORES) {
             const b = await f.requestFeedback({ ...req, text: `${req.text}<p>Beide Parteien müssen zustimmen.</p>` }, deps);
             assert.deepEqual([b.versuch, b.result.kriterien[0].status], [2, 'erfuellt']);
             assert.equal(fake.calls.length, 2);
+            // formativ gets the first feedback (status + hint only) with the second request, not with the first.
+            assert.equal(fake.calls[0].body.frueher, undefined);
+            assert.deepEqual(fake.calls[1].body.frueher, [{ id: 'k1', status: 'teilweise', hinweis: 'Nenne beide Seiten.' }]);
             const saved = (await store.read(path)).data[SLOT];
             assert.equal(saved.state, 'done');
             assert.equal(saved.request_id, 'r2');
