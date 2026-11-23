@@ -349,7 +349,8 @@ html.q-only .question-block > p {
     line-height: 1.55;
     color: #14213D;
 }
-html.q-only .question-block a, html.q-only .question-block [style*="color"] { color: #0B6564 !important; }
+/* only inside the question text: the paste notice (inline white on dark) sits in the same block */
+html.q-only .question-block > p a, html.q-only .question-block > p [style*="color"] { color: #0B6564 !important; }
 html.q-only .ql-container.ql-snow {
     border: 1.5px solid #C5CEDF;
     border-radius: 10px;
