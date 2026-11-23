@@ -211,6 +211,9 @@ html.heft body {
     color: #1c1e21;
 }
 html.heft #sub-title { display: none; }
+/* ?q=: one question beside its medium (Spielfeld): no title, no print button, no extra space. */
+html.q-only #assignment-header, html.q-only #print-answers { display: none; }
+html.q-only .question-block { margin-bottom: 0.4em; }
 /* The frame gets its height from the box (embedHeight.js): no scrollbars of its own. */
 html.heft #assignment-container {
     padding: 2px 1px 6px;

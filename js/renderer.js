@@ -21,6 +21,8 @@ const TYPE_PREFIX = 'type_';
  */
 export const UNSYNCED_PREFIX = 'unsynced_';
 const unsyncedKey = (assignmentId, subId) => `${UNSYNCED_PREFIX}${assignmentId}_sub_${subId}`;
+/** The marker of a page that shows only some questions (?q=) is its own: two such frames of one sub-assignment must not share it. */
+const viewKey = (subId, only) => (only ? `${subId}#q=${[...only].map(String).sort().join(',')}` : subId);
 const answerKey = (assignmentId, subId, questionId) => `${ANSWER_PREFIX}${assignmentId}_sub_${subId}_q_${questionId}`;
 const isEmptyHtml = (html) => !html || html === '<p><br></p>';
 
@@ -180,7 +182,7 @@ function recordEdit() {
     p.rev = rev;
     updateSaveStatus('saving');
     localWrites = localWrites.then(() => storage.atomic(async (tx) => {
-        await tx.set(unsyncedKey(p.assignmentId, p.subId), { rev, state: 'local', answers });
+        await tx.set(unsyncedKey(p.assignmentId, viewKey(p.subId, p.only)), { rev, state: 'local', answers });
         for (const { questionId } of p.editors) {
             const mine = answers.find((a) => a.questionId === questionId);
             if (mine) await tx.set(answerKey(p.assignmentId, p.subId, questionId), mine.answer);
@@ -210,14 +212,14 @@ async function saveNow() {
 
     let failure = null;
     try {
-        await saveDraft(p.assignmentId, p.subId, { title: p.title, type: p.type, questions: p.questions, answers });
+        await saveDraft(p.assignmentId, p.subId, { title: p.title, type: p.type, questions: p.questions, answers, only: p.only ? [...p.only] : null });
     } catch (error) {
         console.error("Failed to save draft to server:", error);
         failure = error.code === 'too_large' ? 'too_large' : 'error';
     }
 
     if (closed !== 'committed') {
-        const key = unsyncedKey(p.assignmentId, p.subId);
+        const key = unsyncedKey(p.assignmentId, viewKey(p.subId, p.only));
         try {
             await storage.atomic(async (tx) => {
                 const marker = await tx.get(key);
@@ -299,15 +301,16 @@ export function closeSaving() {
  *        the unsynced local answers if there are any, otherwise the server's.
  * @param {object} assignmentData - The full assignment data.
  */
-function renderQuill(data, assignmentId, subId, initialAnswers, assignmentData) {
+function renderQuill(data, assignmentId, subId, initialAnswers, assignmentData, only) {
     const contentRenderer = document.getElementById('content-renderer');
 
     data.questions.forEach((question, index) => {
+        if (only && !only.has(String(question.id))) return;   // ?q=: this question is shown elsewhere
         const questionBlock = document.createElement('div');
         questionBlock.className = 'question-block';
 
         const questionText = document.createElement('p');
-        questionText.innerHTML = `<strong>${index + 1}.</strong> ${parseMarkdown(question.text)}`;
+        questionText.innerHTML = `${only ? '' : `<strong>${index + 1}.</strong> `}${parseMarkdown(question.text)}`;
         questionBlock.appendChild(questionText);
 
         const sanitizedQuestionId = String(question.id).replace(/[^a-zA-Z0-9-_]/g, '-');
@@ -420,7 +423,7 @@ export async function syncDraftToStorage(assignmentId, draftData, assignmentData
  * @param {string} subId - The ID of the specific sub-assignment to render.
  * @param {object} draftData - The pre-fetched draft data from the server.
  */
-export async function renderSubAssignment(assignmentData, assignmentId, subId, draftData) {
+export async function renderSubAssignment(assignmentData, assignmentId, subId, draftData, only = null) {
     const subAssignmentData = assignmentData.subAssignments[subId];
 
     // `titel` is an optional display title. The key (subId) must stay unchanged:
@@ -437,7 +440,7 @@ export async function renderSubAssignment(assignmentData, assignmentId, subId, d
     // inside the debounce) wins over the server copy, is shown, and is saved again.
     let unsynced = null;
     try {
-        unsynced = await storage.get(unsyncedKey(assignmentId, subId));
+        unsynced = await storage.get(unsyncedKey(assignmentId, viewKey(subId, only)));
     } catch (error) {
         console.error('Failed to read the unsynced marker:', error);
     }
@@ -460,10 +463,11 @@ export async function renderSubAssignment(assignmentData, assignmentId, subId, d
             title: subId,
             type: subAssignmentData.type,
             questions: subAssignmentData.questions,
+            only,
             editors: [],
             rev: unsynced ? unsynced.rev : null,
         };
-        renderQuill(subAssignmentData, assignmentId, subId, unsynced ? unsynced.answers : serverAnswers, assignmentData);
+        renderQuill(subAssignmentData, assignmentId, subId, unsynced ? unsynced.answers : serverAnswers, assignmentData, only);
         if (guest && serverAnswers.length) updateSaveStatus('browser');
         if (unsynced) {
             updateSaveStatus(['error', 'too_large'].includes(unsynced.state) ? unsynced.state : 'local');

@@ -15,6 +15,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const assignmentId = urlParams.get('assignmentId');
     const subId = urlParams.get('subId');
+    // ?q=<questionId>[,<questionId>…]: show only these questions of the sub-assignment (Spielfeld: one box
+    // beside the medium it belongs to). The other answers of the sub-assignment are never touched.
+    const only = new Set((urlParams.get('q') || '').split(',').map((s) => s.trim()).filter(Boolean));
+    if (only.size) document.documentElement.classList.add('q-only');
 
     if (!assignmentId || !subId) {
         document.getElementById('main-title').textContent = 'Fehler';
@@ -57,7 +61,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const subAssignmentData = assignmentData.subAssignments?.[subId];
         if (!subAssignmentData) throw new Error(`Teilaufgabe "${subId}" nicht gefunden.`);
 
-        await renderSubAssignment(assignmentData, assignmentId, subId, draftData);
+        if (only.size && !(subAssignmentData.questions || []).some((q) => only.has(String(q.id)))) {
+            throw new Error(`Frage "${[...only].join(', ')}" nicht gefunden.`);
+        }
+        await renderSubAssignment(assignmentData, assignmentId, subId, draftData, only.size ? only : null);
         if (!guest) {
             fetchAndRenderStudentFeedback(assignmentId, subId);
             fetchAndRenderLoesungen(assignmentId, subId);

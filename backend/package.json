@@ -10,6 +10,7 @@
     "emu": "node scripts/emu.mjs",
     "emulators": "node scripts/emu.mjs emulators:start",
     "test:rules": "node scripts/emu.mjs emulators:exec --project demo-lmsbox --only firestore \"node --test test/rules.test.mjs\"",
+    "test:e2e:qfilter": "node scripts/emu.mjs emulators:exec --project interactive-media-2a1fc --only auth,firestore \"node test/e2e-q-filter.mjs\"",
     "test:e2e:student": "node scripts/emu.mjs emulators:exec --project interactive-media-2a1fc --only auth,firestore \"node test/e2e-student.mjs\"",
     "test:functions:unit": "node --test functions/test/formativ.test.js functions/test/klassenanalyse.test.js functions/test/loesungen.test.js",
     "test:klassenanalyse": "node --test functions/test/klassenanalyse.test.js",

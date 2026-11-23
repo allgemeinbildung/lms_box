@@ -9,7 +9,7 @@
 import {
     auth, db, rosterDb, functions,
     signInWithEmailAndPassword, signInWithCustomToken, signOut as fbSignOut, onAuthStateChanged,
-    doc, getDoc, setDoc, collection, query, where, getDocs, serverTimestamp,
+    doc, getDoc, setDoc, collection, query, where, getDocs, serverTimestamp, runTransaction,
     httpsCallable,
 } from './firebase.js';
 
@@ -140,7 +140,23 @@ export async function saveDraft(assignmentId, subId, draft) {
         updatedAt: serverTimestamp(),
     };
     try {
-        await setDoc(doc(db, 'drafts', draftDoc(uid, assignmentId, subId)), data);
+        const ref = doc(db, 'drafts', draftDoc(uid, assignmentId, subId));
+        if (Array.isArray(draft.only) && draft.only.length) {
+            // A page that shows only some questions (?q=): the answers of the others stay as the server has
+            // them right now. Read and write in one transaction, so two frames of the same sub-assignment
+            // never overwrite each other with an old copy.
+            const mine = new Set(draft.only.map(String));
+            await runTransaction(db, async (tx) => {
+                const snap = await tx.get(ref);
+                const others = snap.exists()
+                    ? (snap.data().answers || []).filter((a) => !mine.has(String(a.questionId)))
+                        .map((a) => ({ questionId: String(a.questionId), answer: String(a.answer ?? '') }))
+                    : [];
+                tx.set(ref, { ...data, answers: [...others, ...answers] });
+            });
+        } else {
+            await setDoc(ref, data);
+        }
     } catch (e) {
         const size = answers.reduce((n, a) => n + a.answer.length, 0);
         if (e?.code === 'permission-denied' && size > MAX_ANSWER_CHARS) {
