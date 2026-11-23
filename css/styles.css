@@ -323,3 +323,67 @@ html[data-theme="dark"] #action-container button:disabled { color: var(--c-card-
 html[data-theme="dark"] .formativ-button { color: #0d6efd; }
 html[data-theme="dark"] .formativ-button:disabled { color: #6c757d; }
 html[data-theme="dark"] #action-container button:not(:disabled) { color: #fff; }
+
+/* =====================================================================
+   Spielfeld look (23.11.2026): only with ?q=, which only Spielfeld sets (one question beside its medium).
+   Other embeds of the box never carry ?q= and keep their look. Petrol accent of Spielfeld (#0E7C7B),
+   question as a calm callout, quiet answer field, one filled button. The page stays transparent.
+   ===================================================================== */
+html.q-only body {
+    background: transparent;
+    font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    color: #14213D;
+}
+html.q-only #assignment-container { background: transparent; box-shadow: none; padding: 2px 1px 6px; overflow-x: hidden; scrollbar-width: none; }
+html.q-only #assignment-container::-webkit-scrollbar { display: none; }
+html.q-only .question-block { margin-bottom: 0; }
+html.q-only .question-block > p {
+    margin: 0 0 10px;
+    padding: 10px 14px;
+    background: #EAF4F3;
+    border-left: 4px solid #0E7C7B;
+    border-radius: 0 8px 8px 0;
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: #14213D;
+}
+html.q-only .question-block a, html.q-only .question-block [style*="color"] { color: #0B6564 !important; }
+html.q-only .ql-container.ql-snow {
+    border: 1.5px solid #C5CEDF;
+    border-radius: 10px;
+    background: #fff;
+    transition: border-color .15s, box-shadow .15s;
+}
+html.q-only .ql-container.ql-snow:focus-within {
+    outline: none;
+    border-color: #0E7C7B;
+    box-shadow: 0 0 0 3px rgba(14, 124, 123, .18);
+}
+html.q-only .ql-editor { min-height: 6.5em; padding: 10px 14px; font-size: 15px; line-height: 1.55; color: #14213D; }
+html.q-only .ql-editor.ql-blank::before { color: #8892AA; font-style: normal; left: 14px; right: 14px; }
+html.q-only #guest-banner {
+    margin: 0 0 10px !important;
+    padding: 8px 12px !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    line-height: 1.5;
+}
+html.q-only .formativ-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; }
+html.q-only .formativ-button {
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: #0E7C7B;
+    color: #fff;
+    font-weight: 600;
+    font-size: 14px;
+}
+html.q-only .formativ-button:hover:not(:disabled) { background: #0B6564; }
+html.q-only .formativ-button:focus-visible { outline: 3px solid rgba(14, 124, 123, .45); outline-offset: 2px; }
+html.q-only .formativ-button:disabled { background: #E1E5EE; color: #636D86; }
+html.q-only .formativ-info, html.q-only .formativ-live { font-size: 12.5px; color: #636D86; }
+html.q-only .formativ-panel { background: #fff; border-color: #E1E5EE; border-radius: 10px; }
+html.q-only #action-container { margin-top: 2px !important; }
+html.q-only #save-status { font-size: 12px !important; color: #636D86; }

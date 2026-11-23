@@ -301,6 +301,16 @@ export function closeSaving() {
  *        the unsynced local answers if there are any, otherwise the server's.
  * @param {object} assignmentData - The full assignment data.
  */
+/**
+ * ?q= (Spielfeld): the medium sits right beside the question, so a first sentence that only names it
+ * («Sehauftrag zum Beitrag «Titel» (Quelle, 3 Minuten).») is left out. Anything else is shown as it is.
+ */
+function withoutMediumLead(text) {
+    const s = String(text ?? '');
+    const m = /^(Hörauftrag|Sehauftrag|Leseauftrag) zu(?:m|r) [^«]{0,30}«[^»]+»(?:\s*\([^)]*\))?\.\s+(?=\S)/.exec(s);
+    return m && s.length > m[0].length ? s.slice(m[0].length) : s;
+}
+
 function renderQuill(data, assignmentId, subId, initialAnswers, assignmentData, only) {
     const contentRenderer = document.getElementById('content-renderer');
 
@@ -310,7 +320,7 @@ function renderQuill(data, assignmentId, subId, initialAnswers, assignmentData, 
         questionBlock.className = 'question-block';
 
         const questionText = document.createElement('p');
-        questionText.innerHTML = `${only ? '' : `<strong>${index + 1}.</strong> `}${parseMarkdown(question.text)}`;
+        questionText.innerHTML = `${only ? '' : `<strong>${index + 1}.</strong> `}${parseMarkdown(only ? withoutMediumLead(question.text) : question.text)}`;
         questionBlock.appendChild(questionText);
 
         const sanitizedQuestionId = String(question.id).replace(/[^a-zA-Z0-9-_]/g, '-');
