@@ -10,6 +10,7 @@
 import { getFormativStatus, requestFormativ } from './api.js';
 import { attemptsOf, renderAttempts, addQuestion, emptyCounts, announce, el } from './formativ-trail.js';
 import { setFormativCounts } from './progress.js';
+import { spurId, spurSperre } from './schreibspur.js';
 
 const sanitize = (s) => String(s).replace(/[^a-zA-Z0-9-_]/g, '-');
 const slotKey = (subId, questionId) => `${subId}::${questionId}`;
@@ -81,6 +82,15 @@ function attach({ question, subId, assignmentId, slot, max, onChange }) {
         const words = quill.getText().trim().split(/\s+/).filter(Boolean).length;
         if (words < MIN_WORDS) {
             live.textContent = `Schreibe zuerst eine Antwort (mindestens ${MIN_WORDS} Wörter).`;
+            return;
+        }
+        // Schreibspur (schreibspur.js): Rückmeldung nur zu selbst geschriebenem Text. Speichern und
+        // Abgeben bleiben möglich; wer das Feld leert und selbst schreibt, ist wieder frei.
+        const sperre = spurSperre(spurId(assignmentId, subId, question.id));
+        if (sperre) {
+            live.textContent = sperre === 'tippmuster'
+                ? 'Keine Rückmeldung: Dieser Text wurde nicht von Hand getippt. Leere das Feld und schreib die Antwort selbst.'
+                : 'Keine Rückmeldung: In diesem Feld wurde Text eingefügt. Leere das Feld und schreib die Antwort selbst.';
             return;
         }
         // One click starts it directly (decided 28.09.2026: no confirmation step).

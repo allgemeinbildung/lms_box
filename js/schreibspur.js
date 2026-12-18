@@ -75,6 +75,18 @@ export function spurZuruecksetzen(id) {
     speichere(id, leer());
 }
 
+/**
+ * Grund, warum die KI-Rückmeldung (formativ) zu diesem Feld gesperrt ist, sonst null:
+ * 'eingefuegt' oder 'tippmuster'. Gleiche Regel wie hko-deploy (Pietro 18.12.2026).
+ */
+export function spurSperre(id) {
+    const s = ladeSpur(id);
+    if (!s) return null;
+    if (s.einf.length > 0) return 'eingefuegt';
+    if (s.schnell >= SCHNELL_LAUF) return 'tippmuster';
+    return null;
+}
+
 /** Kurztext für Hinweis und Druck; leer, wenn nichts auffällt. */
 export function spurText(id) {
     const s = ladeSpur(id);
