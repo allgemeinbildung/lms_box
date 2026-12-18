@@ -1,5 +1,6 @@
 import { getAssignment, getFormativStatus } from './api.js';
 import * as storage from './storage.js';
+import { spurId, spurText } from './schreibspur.js';
 
 const ANSWER_PREFIX = 'modular-answer_';
 const QUESTIONS_PREFIX = 'modular-questions_';
@@ -141,6 +142,8 @@ function generatePrintHTML(data) {
                 } else {
                     bodyContent += `<div class="answer-box">${answer}</div>`;
                 }
+                const spur = spurText(spurId(data.assignmentId, subId, q.id));
+                if (spur) bodyContent += `<p class="spur-hinweis">Schreibspur: ${spur}</p>`;
                 bodyContent += formativPrintHTML(data.formativ?.[`${subId}::${q.id}`]);
                 bodyContent += `</div>`;
             });
@@ -164,6 +167,7 @@ function generatePrintHTML(data) {
             margin-top: 0; background-color: #f9f9f9; 
         }
         .answer-box p { margin-top: 0; }
+        .spur-hinweis { margin: 0.3em 0 0; font-size: 0.85em; color: #8a5a00; }
         .empty-answer-box {
             position: relative; min-height: 9em; background-color: #ffffff;
         }
@@ -187,6 +191,7 @@ function generatePrintHTML(data) {
 export async function printAssignmentAnswers(assignmentId) {
     const data = await gatherAssignmentData(assignmentId);
     if (!data) return;
+    data.assignmentId = assignmentId;
     // formativ feedback received so far; printing works without it.
     data.formativ = {};
     try { data.formativ = (await getFormativStatus(assignmentId)).slots || {}; } catch { /* print without */ }
