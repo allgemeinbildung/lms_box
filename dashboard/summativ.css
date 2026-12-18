@@ -1,0 +1,79 @@
+/* dashboard/summativ.css — Liveview area «Summative Bewertung» (dashboard/modules/summativ.js) */
+
+#summativ-btn.aktiv { outline: 3px solid #1e3a8a; }
+
+.sm-view { padding: 16px 20px 40px; max-width: 1200px; margin: 0 auto; color: #1f2937; font-size: 14px; }
+.sm-kopf { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sm-titel { margin: 0; color: #1e3a8a; font-size: 1.35em; }
+.sm-view button { padding: 6px 12px; border-radius: 5px; border: 1px solid #cbd5e1; background: #fff; color: #1f2937; cursor: pointer; font-weight: 600; }
+.sm-view button:disabled { opacity: 0.5; cursor: default; }
+.sm-view button:focus-visible, .sm-view select:focus-visible, .sm-view input:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+
+.sm-wahl-leiste, .sm-aktionen { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.sm-feld { display: flex; flex-direction: column; gap: 2px; font-size: 0.85em; color: #475569; }
+.sm-feld select { min-width: 220px; padding: 5px; font-size: 1.05em; }
+.sm-aktionen { align-items: center; padding: 8px 10px; background: #f1f5f9; border-radius: 6px; }
+.sm-alle-lbl { display: inline-flex; align-items: center; gap: 4px; color: #475569; }
+.sm-auswahl-btn, .sm-klasse-btn { background: #6f42c1 !important; color: #fff !important; border-color: #6f42c1 !important; }
+.sm-abbrechen { border-color: #dc2626 !important; color: #dc2626 !important; }
+.sm-fortschritt { font-weight: 600; color: #334155; }
+.sm-luecke { flex: 1; }
+.sm-meldung-oben { color: #b45309; min-height: 1.2em; margin: 6px 2px; }
+.sm-hinweis { color: #64748b; font-size: 0.85em; margin-top: 16px; }
+.sm-leer { color: #64748b; }
+
+.sm-zeile { border: 1px solid #e2e8f0; border-radius: 6px; margin: 6px 0; background: #fff; }
+.sm-zeile.sm-in-arbeit { border-color: #6f42c1; box-shadow: 0 0 0 2px #ede9fe; }
+.sm-zeile-kopf { display: grid; grid-template-columns: 22px minmax(160px, 1.4fr) 130px 140px minmax(150px, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 7px 10px; }
+.sm-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-ohne { font-weight: 400; color: #94a3b8; font-size: 0.9em; }
+.sm-status { font-size: 0.85em; padding: 2px 8px; border-radius: 999px; justify-self: start; }
+.sm-status-nicht { background: #f1f5f9; color: #475569; }
+.sm-status-bewertet { background: #dcfce7; color: #166534; }
+.sm-status-geaendert { background: #fef3c7; color: #92400e; }
+.sm-total { font-variant-numeric: tabular-nums; font-weight: 600; }
+.sm-kategorie { font-size: 0.9em; }
+.sm-kategorie[data-kategorie="uebertroffen"] { color: #166534; }
+.sm-kategorie[data-kategorie="erfuellt"] { color: #1e40af; }
+.sm-kategorie[data-kategorie="teilweise"] { color: #92400e; }
+.sm-kategorie[data-kategorie="nicht"] { color: #b91c1c; }
+.sm-fehler { color: #b91c1c; font-size: 0.85em; overflow-wrap: anywhere; }
+
+.sm-detail { border-top: 1px solid #e2e8f0; padding: 8px 12px 12px; background: #f8fafc; }
+.sm-datum { color: #64748b; font-size: 0.85em; margin: 0 0 6px; }
+.sm-frage { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.sm-frage-kopf { display: flex; gap: 10px; align-items: baseline; }
+.sm-nr { font-weight: 700; color: #1e3a8a; white-space: nowrap; }
+.sm-ftext { flex: 1; }
+.sm-punkte { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sm-antwort, .sm-loesung { margin: 4px 0; font-size: 0.92em; }
+.sm-antwort summary, .sm-loesung summary { cursor: pointer; color: #334155; }
+.sm-antwort[open] summary { color: #64748b; }
+.sm-antwort-voll, .sm-loesung-text { white-space: pre-wrap; padding: 6px 8px; background: #f8fafc; border-left: 3px solid #cbd5e1; margin-top: 4px; }
+.sm-hinweis-ki { color: #92400e; font-size: 0.85em; margin: 4px 0; }
+.sm-abzuege { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.sm-abzug { display: grid; grid-template-columns: 80px 150px minmax(0, 1fr) 32px auto; gap: 6px; align-items: center; }
+.sm-abzug select, .sm-abzug input { padding: 4px; font-size: 0.95em; }
+.sm-betrag { color: #b91c1c; font-weight: 700; }
+.sm-quelle { font-size: 0.75em; color: #64748b; border: 1px solid #cbd5e1; border-radius: 3px; padding: 0 4px; }
+.sm-kein-abzug { color: #64748b; font-style: italic; margin: 2px 0; }
+.sm-frage-fuss { display: flex; align-items: center; gap: 8px; }
+.sm-speichern:not(:disabled) { background: #16a34a !important; color: #fff !important; border-color: #16a34a !important; }
+.sm-meldung { font-size: 0.85em; color: #475569; }
+.sm-meldung.sm-ungueltig { color: #b91c1c; font-weight: 600; }
+
+.sm-druck-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 3000; }
+.sm-druck-dialog { background: #fff; border-radius: 8px; padding: 20px 24px; width: 360px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); }
+.sm-druck-dialog h3 { margin: 0 0 4px; color: #1e3a8a; }
+.sm-druck-option { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
+.sm-druck-knoepfe { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.sm-druck-knoepfe button { padding: 7px 14px; border-radius: 5px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-weight: 600; }
+.sm-druck-los { background: #1e3a8a !important; color: #fff; border-color: #1e3a8a !important; }
+
+@media (max-width: 900px) {
+    .sm-zeile-kopf { grid-template-columns: 22px 1fr auto; }
+    .sm-abzug { grid-template-columns: 70px 1fr 32px; }
+    .sm-abzug .sm-grund { grid-column: 1 / -1; }
+}
+
+#live-content-renderer[hidden], #summativ-view[hidden], .sm-view [hidden] { display: none !important; }

@@ -42,7 +42,7 @@ Sub-assignment keys contain dots (`"A. Grundsätze …"`). Documents holding the
 | `publicAssignments/{assignmentDoc}` | the public copy of the same assignment (see «Public copy») | get, also without sign-in | read |
 | `drafts/{draftDoc}` | `uid, classId, assignmentId, subId, title, type, questions[], answers[{questionId, answer}], updatedAt` | read/create/update own only | read all |
 | `feedback/{pairDoc}` | `uid, assignmentId`, the evaluator result (`results[]`, `date_str`, …), `released`, `releaseSettings{kurzbericht, ausfuehrlich, punkte, loesung}`, `publishedAt` | none | read, write |
-| `feedbackReleased/{pairDoc}` | `uid, assignmentId, results[], date_str, releaseSettings` — already filtered | read own | read, write, delete |
+| `feedbackReleased/{pairDoc}` | `uid, assignmentId, results[], date_str, releaseSettings, publishedAt`, for a 0–5 entry also `skala`, `gesamt` (see «Liveview assessment») — already filtered | read own | read, write, delete |
 | `formativUsage/{pairDoc}` | `uid, assignmentId, slots` — `slots` is a map keyed `"<subId>::<questionId>"` (`formativ.slotKey`); an entry is `{state, at}` while the first request runs, and when done also `textHash, rubrik_version, request_id, prompt_version, duration_ms, pseudonym, names_masked, gesendet, result{zustand, kriterien[]}` — the **latest** attempt — plus `frueher[]` (earlier attempts, oldest first, same fields without `state`) and `pendingAt` while a further request runs (see «Formative feedback: attempts, trail, overview»). `ausfaelle[]` (`{at, request_id}`, at most 20) lists technically failed tries that reached the model, for the cost report; an entry with only those has `state: 'frei'`. Written by the function with a precondition `update()` that replaces `slots` whole | none | read |
 | `quizProgress/{quizDoc}` | `uid, unit, last{known, total, date}, hard[], updatedAt` — the self-test («Kurztest») at the end of a unit on lehrmittel.aburossi.ch: result of the last complete run (`date` an ISO string from the device clock) and the terms marked «Nochmals» in that run | get/create/update/delete own only | none |
 | `mindmapDrafts/{mapDoc}` | `uid, mapId, nodes, updatedAt` — the student's own branches on a mindmap of `allgemeinbildung.github.io/mindmap` (see «Mindmap editor») | get/create/update own only | none |
@@ -107,6 +107,108 @@ Emulator-only exception: the Firestore emulator applies one ruleset to every dat
 
 Release filter (moved from the old Cloud Function into the dashboard, which writes `feedbackReleased`): per result keep `question_id, question_text`; `score` unless `punkte === false`; `concise_feedback` unless `kurzbericht === false`; `detailed_feedback` unless `ausfuehrlich === false`, and with the trailing `(Lösung: …)` removed unless `loesung` is true. Un-releasing deletes the `feedbackReleased` doc.
 
+## Liveview assessment: summative, scale 0–5 (since 06.11.2026, not deployed)
+
+The local evaluator (`evaluator/`, not Firestore) rates the **final text**, mildly, with no hints (hints are formativ's job; formativ data — `formativUsage`, trail — is not read and has no effect on these numbers). The prompt carries question, answer text and model solution, never a name.
+
+- Per result, in addition to `question_id, question_text, score, concise_feedback, detailed_feedback`: `skala: 5`, `completeness_score` (0–5, elements of the model solution addressed), `correctness_score` (0–5, only factual errors lower it; `completeness_score == 0` ⇒ `0`), `elements_total`, `elements_found` (integers or `null`), optional `unsicher: true` (the model's number was missing or invalid and was replaced), optional `uebernommen: true` (answer not sent in a «changed only» run: the last 0–5 result is carried over).
+- `score` stays for compatibility and is derived: `round((2·completeness + correctness) / 3)`, half up. It is what «Punkte» releases to students.
+- `concise_feedback` (0–5): the status plus, briefly, **what** is missing, incomplete or wrong, stated as a fact, about 15 words at most — «✔️ vollständig», «◐ teilweise – es fehlen Verjährung und Kompensation durch Freizeit», «❌ Sachfehler: …», «⭕ fehlt». No advice, no instructions («ergänze …», «überlege …»), never the model solution verbatim.
+- Per history entry: `skala: 5` and `gesamt: { wert, prozent, fragen, skala }` = `(2·Σcompleteness + Σcorrectness) / (3·n)` over **all** results of the entry (an empty answer counts as 0), `wert` with one decimal, `prozent = wert/5·100`, both half up. `/update_feedback` takes `completeness_score` / `correctness_score` and recomputes `score` and `gesamt`; `/get_feedback` recomputes `gesamt` of 0–5 entries.
+- **Old format:** a result or entry without `skala` is 0–3 (`score` = correctness). It is never migrated or converted and has no `gesamt`; the dashboard labels it «Altformat 0–3».
+- The dashboard may copy these fields into `feedback/{pairDoc}` (teacher only).
+- The overall value includes questions the dashboard leaves out of a release (empty answers, `getFilteredFeedbackData`): the release hides a «no answer» feedback from the student, the summative value still counts it as 0. `getFilteredFeedbackData` therefore computes `gesamt` from the **unfiltered** results before it drops any, and the release carries that value.
+
+**Release of a 0–5 entry (`feedbackReleased`, since 06.11.2026, not deployed).** In addition to the release filter above:
+
+- Per result: `skala: 5` always (a format mark, no number about the work); `completeness_score`, `correctness_score` only with `punkte` (they are the parts of `score`; releasing one without the other would give the other away). `elements_total`, `elements_found`, `unsicher`, `uebernommen` are **not** released: the element count is the model's own breakdown and is not corrected when the teacher edits the numbers by hand.
+- Per document: `skala: 5` always; `gesamt: { wert, prozent, fragen, skala }` only with `punkte` (same reason; the whole assignment, unanswered questions as 0); `publishedAt` (server time of the release, every release — also a released old-format entry).
+- A document or result without `skala` is old format (0–3) and is shown as before.
+- Rules: `feedbackReleased` has no field list (teacher writes, student reads own), so nothing changes in `firestore.lmsbox.rules`.
+
+**Switched off for students (06.11.2026, decision Pietro): `SUMMATIV_FUER_LERNENDE = false` in `js/summativ-flag.js`.** One constant, read by the student page and the Liveview; nothing else switches it. While it is `false`:
+
+- Student page: a 0–5 document or result is not shown at all — no badge, no «Vollständigkeit»/«Korrektheit», no «Gesamt Aufgabe», no «Bewertet am», **no lock** (editors stay editable, the formativ bar stays visible and works). The page behaves as if those results were not there. Old-format results (no `skala`) are shown exactly as before. The code below stays and applies again as soon as the constant is `true`.
+- Liveview: a 0–5 entry cannot be released. The card's release panel shows a note instead of the release controls (only «Zurückziehen» if a release from earlier still exists); the class release («Klasse freigeben») skips 0–5 entries and says how many, «Alle zurückziehen» still works for every card; the lock hints («🔒 Die Freigabe sperrt …») are not shown. Old-format releases work as before.
+- Tests set the constant to `true` by serving a changed copy of the file (`test/e2e-bewertung.mjs`, `test/e2e-dashboard.mjs`); the file in the repo stays `false`.
+
+The rest of this section describes the behaviour with the constant `true`.
+
+**Student page (`js/studentFeedback.js`), read once when the page loads:**
+
+- Badge per question: 0–5 shows `x/5`, red below 3, yellow at 3, green at 4 and 5; old format shows `x Punkte`, 2 orange, 3 green, else red. With `punkte` and 0–5 also «Vollständigkeit x/5» and «Korrektheit x/5», same colours.
+- Overall value: with `punkte` and a valid `gesamt` of a 0–5 document, every frame of the assignment shows «Gesamt Aufgabe: x.x/5 · y %» under its questions. Every frame reads the same document (`pairDoc` = uid + assignmentId), which holds the whole assignment: no merging across frames. Not for old format. There is no per-sub-assignment value: the release leaves out unanswered questions, so a value made from the released results would be too high.
+- **Lock:** when the document is 0–5 and holds at least one 0–5 result of this frame's sub-assignment, the frame shows «Bewertet am dd.mm.yyyy» above the questions (date from `date_str` of the entry, the assessment; if that has no date, `publishedAt`) and makes its editors read-only (`quill.enable(false)`); the formativ button is hidden and refuses to run. The lock never writes: no text is changed, no save is started, a save already waiting (debounce, unsynced marker) still runs. Un-releasing deletes the document; on the next load the sub-assignment is editable again. Old-format releases do not lock.
+- **The lock is client side only.** The rules still let the student write the draft (another browser, an old tab, a direct write). The teacher's numbers do not change by that — they belong to the assessed text in the evaluator — but the draft may differ from the assessed text afterwards.
+
+## Summative assessment: Liveview area «Summative Bewertung» (since 06.11.2026, not deployed)
+
+A teacher-only area of `dashboard/liveview.html` (button «📝 Summative Bewertung», module `dashboard/modules/summativ.js`, CSS `dashboard/summativ.css`). It is separate from the ⚡ quick assessment on the student cards (0–5, above), which stays as the teacher's quick estimate. **Nothing of this area is written to Firestore and nothing is released to students**: the records live in the local evaluator only. No rule changes.
+
+**Scope.** One class (roster class id) and one page = one `assignmentId` (every iframe of a vault page carries the same `assignmentId`). The list shows every roster member of the class with a status: «nicht bewertet» (no record), «bewertet», «geändert» (a draft of the page is newer than the one the record was made from: `entwurf_stand`), plus «✎» when the teacher edited deductions by hand. Drafts are read once per opening/refresh with `where('uid', 'in', ≤30 roster uids)` and `where('assignmentId', '==', …)` (`api.js` `fetchClassPageDrafts`), the same «by uid of the roster» rule as the live listeners; the class id a draft carries is not looked at.
+
+**Making records.** «Bewertung erstellen» for one person, for the ticked persons or for the whole class: one request after the other, with progress, «Abbrechen» stops before the next person, an error is shown in that person's row and the run goes on. Existing records are overwritten only after one confirmation (the previous record is kept in `frueher[]`, at most 5).
+
+**Evaluator routes** (`evaluator/live_server.py`, `localhost:5000`, all `POST`, JSON):
+
+| Route | Input | Output |
+|---|---|---|
+| `/summativ_assess` | `{ className, assignmentId, studentName, studentData, entwurfStand? }` — `studentData` as for `/assess` (`fetchDraftContent` shape) | `{ status: 'success', data: record, kategorien }`, errors `{ error }` with 400/404/500 |
+| `/summativ_get` | `{ className, assignmentId, studentNames: [..] }` (at most 200) | `{ data: { [studentName]: record }, kategorien }` — only names with a readable record |
+| `/summativ_update` | `{ className, assignmentId, studentName, questionId, abzuege: [{ art, betrag, begruendung }] }` (replaces the deductions of that question) | `{ status: 'success', data: record, kategorien }`; `400 { error }` when an invariant is broken (nothing is saved) |
+
+`studentName` and `className` are used for the local file only; the prompt carries neither (Router §4). Only answered questions go to the model; questions without an answer are scored in code.
+
+**Storage.** `.secrets/liveview/<class>/<assignment>/_summativ/<student>.json` (same sanitised folder names as the ⚡ files, its own subfolder, its own format; the ⚡ files are not touched):
+
+```
+{ format: 'summativ-v1', student_name, class_name, assignment_id, titel,
+  erstellt, geaendert|null, entwurf_stand|null, manuell: bool,
+  fragen: [ { question_id, nr, question_text, antwort, musterloesung, beantwortet,
+              werte: { completeness, correctness, elements_total, elements_found, unsicher? } | null,
+              abzuege: [ { art: 'vollstaendigkeit'|'korrektheit', betrag, begruendung, quelle: 'ki'|'lehrperson' } ],
+              hinweise: [ text ], punkte } ],
+  gesamt: { punkte, max, prozent, kategorie, kategorie_text },
+  frueher: [ older records without frueher ] }
+```
+
+`antwort` is the plain text the model got (`utils.clean_html`), `musterloesung` the solution text; both are shown to the teacher as text only.
+
+**Points.** Every question is worth **1 point**, in steps of **0.2** (0, 0.2, 0.4, 0.6, 0.8, 1). Internally everything is counted in whole fifths, so no rounding error can enter. Page maximum = number of questions of the page (all sub-assignments of the content file); page points = sum of the question points. Invariants, checked by the server on every write (and `/summativ_update` refuses to save otherwise):
+
+- every `betrag` is a positive multiple of 0.2 (0.2 … 1.0); `art` is one of the two kinds; `begruendung` is text, at most 500 characters; at most 10 deductions per question;
+- `punkte = 1 − Σ betrag`, so `Σ betrag = 1 − punkte`; `Σ betrag ≤ 1` (points never below 0).
+
+**From the model to deductions (deterministic, in code — `evaluator/summativ.py`).** The model returns, per answered question, `completeness` and `correctness` (0–5, as the ⚡ prompt, milder for lists), `elements_total`, `elements_found`, `fehlend[]` (missing elements, keywords) and `sachfehler[]` (factual errors, short). Then:
+
+1. Validation as in `bewertung.normalisiere` (ranges, missing numbers, `completeness 0 ⇒ correctness 0`). **Mild rule:** `correctness < 5` with an empty `sachfehler[]` is set to 5 — without a named factual error there is no correctness deduction (an incomplete but correct list only loses completeness).
+2. `score = round((2V + K) / 3)` half up (the ⚡ formula), question points = `score / 5`; total deduction `d = 5 − score` fifths.
+3. Split: `V = 0` (no relation to the question) → 0 points, the whole point under «Vollständigkeit». Otherwise `lv = 5 − V`, `lk = 5 − K`. If `d = 0` there is no deduction. Else `dV = round_half_up(d · 2·lv / (2·lv + lk))`, `dK = d − dV` (completeness weighs double, as in the score). So `lk = 0 ⇒ dK = 0` and `lv = 0 ⇒ dV = 0`.
+4. One deduction line per kind with an amount > 0: «Vollständigkeit» with the reason «Es fehlen: …» from `fehlend[]` (or the model's sentence), «Korrektheit» with «Sachfehler: …» from `sachfehler[]`.
+5. A named factual error that the rounding leaves without a deduction (e.g. V 5, K 4 → score 5) is kept as a `hinweise[]` line («ohne Abzug») for the teacher; it is not printed.
+6. An unanswered question (empty, «[Antwort fehlt]») gets `werte: null` and one deduction «Vollständigkeit −1.0, nicht beantwortet»: 0 points, without a model call.
+
+Example: 3 of 4 list items, all correct → V 4, K 5 → score 4 → **0.8**, one deduction «Vollständigkeit −0.2», none for correctness.
+
+**Categories** — one per student and page, never per question. `prozent = punkte / max · 100`, rounded half up to a whole percent (in fifths: `floor((40·S + n) / (2n))`, `S` = points in fifths, `n` = questions), then:
+
+| Percent (rounded) | Key | Default label |
+|---|---|---|
+| 81–100 | `uebertroffen` | Erwartungen übertroffen |
+| 66–80 | `erfuellt` | Erwartungen erfüllt |
+| 50–65 | `teilweise` | Erwartungen teilweise erfüllt |
+| 0–49 | `nicht` | Erwartungen nicht erfüllt |
+
+Edge cases are decided on the rounded value: 80.5 % → 81 → übertroffen; 80.4 % → 80 → erfüllt; 65.6 % → 66 → erfüllt; 65.4 % → 65 → teilweise; 49.6 % → 50 → teilweise; 49.4 % → 49 → nicht. A page with 0 questions has no category. The labels and limits live in **one** place, `KATEGORIEN` at the top of `evaluator/summativ.py`; every response carries them as `kategorien: [{ ab, key, text }]` and the dashboard computes its live preview from that list (it has no labels of its own). A stored record keeps the label it was saved with; `/summativ_get` recomputes `gesamt` (and the label) from the deductions on every read.
+
+**Editing.** Per question the teacher adds, changes or removes deductions (amount 0.2–1.0 in steps of 0.2, kind, reason as text) and sees points, page points, percent and category update live before saving; «Speichern» sends the whole deduction list of that question to `/summativ_update`, which checks the invariants, sets `quelle: 'lehrperson'` on changed lines, `manuell: true`, `geaendert`, and recomputes `punkte` and `gesamt`. Shown per question: question, answer (shortened, unfold for all), model solution (folded), deductions, points. Everything that comes from drafts, the evaluator or the model goes into the DOM as text (`textContent`) or through `sanitize.js` — never as HTML.
+
+**Print** (browser print, like `printer.js`; one A4 sheet per student, a class folder = several sheets with page breaks; only students with a record). Choice before printing: **«Nur Abzüge»** or **«Abzüge und Punkte»**, and «Kategorie drucken» (on by default). A sheet: page title (`titel` / assignment id), class, student, date of the assessment (`geaendert`, else `erstellt`); per question with deductions «Frage n» with the question and each deduction as `−0.2 · Vollständigkeit · reason`. «Nur Abzüge» prints no points and no percent anywhere and lists the questions without deduction in one closing line «Ohne Abzug: Fragen 1, 3, 4»; «Abzüge und Punkte» prints every question with «x / 1 Punkt(e)» (also those without deduction) and at the end «Total: x / n Punkte · y %». The category line («Beurteilung: Erwartungen erfüllt») only with «Kategorie drucken». `hinweise[]` are not printed.
+
+**CSV export** (optional button «📊 CSV»): one row per student with a record: `Name; F1 … Fn (points); Total; Max; Prozent; Kategorie`, semicolons, BOM, decimal comma. It carries names: local file only.
+
+Test: `npm run test:e2e:summativ` (fake evaluator implementing the three routes with `dashboard/modules/summativRechnen.js`), Python: `evaluator/test_summativ.py`.
+
 ## Callable functions (`europe-west6`)
 
 | Name | Input | Output |
@@ -115,6 +217,18 @@ Release filter (moved from the old Cloud Function into the dashboard, which writ
 | `boxFormativStatus` | `{ assignmentId }` | `{ slots, max }` as `formativ.status` returns (see below) |
 
 Both require a signed-in caller whose `students/{uid}` doc exists in `(default)` and is `active !== false`. The rubric and solution are loaded on the server from `assignments`; the client only names the field and sends the text. The model request carries no name and no uid — only the pseudonym.
+
+## Released solutions (since 13.11.2026, not deployed)
+
+Model solutions for students, released **by class and time**. The source is the content JSON itself, so `content/` stays the single source: a question may carry `loesung` (plain text, written for students — not the teacher notes in `formativ.kontext`), the assignment carries
+
+```
+loesungFreigabe: [ { klassen: ['4pk25a'], ab: '2026-11-13T17:00:00+01:00' } ]
+```
+
+Both are uploaded with the assignment to `assignments` (teacher read only) and are **not** in the whitelisted public copy. No new collection, no new upload script: `scripts/upload-assignments.mjs`.
+
+Callable `boxLoesungen { assignmentId }` (signed in, active roster doc): compares the roster `classId` / `classIds` (case-insensitive) with `klassen` and the **server clock** with `ab` (ISO time with a zone offset). Answer `{ frei: false }` and nothing else before the release; otherwise `{ frei: true, loesungen: { [subId]: { [questionId]: text } } }`, only questions with a `loesung`. The page (`js/loesungen.js`) draws a `<details>` «Musterlösung» under each question, as text. Withdrawing = remove `loesungFreigabe` or move `ab` into the future, upload again. Guests get nothing (no call). Tests: `npm run test:functions:unit`.
 
 ## Formative feedback: attempts, trail, overview
 

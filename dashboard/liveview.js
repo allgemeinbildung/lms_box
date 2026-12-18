@@ -11,6 +11,7 @@ import { setupAnalysisExport, setupRawDownload } from './modules/exporter.js';
 import { setupBulkAssessment } from './modules/assessment.js';
 import { setupPrintAll } from './modules/printer.js';
 import { setupBulkFreigabe } from './modules/bulkFreigabe.js';
+import { setupSummativ } from './modules/summativ.js';
 
 document.addEventListener('DOMContentLoaded', () => {
 
@@ -300,9 +301,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const items = [];
 
                 slots.forEach(slot => {
+                    // 0-5 results carry their scale and both values on the slot (feedback.js)
+                    const neu = slot.dataset.skala === '5';
                     items.push({
                         question_id: slot.dataset.qid,
                         question_text: slot.dataset.qtext,
+                        ...(neu ? {
+                            skala: 5,
+                            completeness_score: parseInt(slot.dataset.completeness),
+                            correctness_score: parseInt(slot.dataset.correctness),
+                        } : {}),
                         score: parseInt(slot.dataset.score),
                         concise_feedback: slot.dataset.concise,
                         detailed_feedback: slot.dataset.detailed,
@@ -328,6 +336,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
         return { feedbackList: allFeedbacks, className: classSelect.value, assignmentName: assignmentSelect.value, studentList };
     });
+
+    // Area «Summative Bewertung» (CONTRACT.md): its own view instead of the cards
+    const summativBtn = document.getElementById('summativ-btn');
+    const summativView = document.getElementById('summativ-view');
+    if (summativBtn && summativView) {
+        setupSummativ({
+            openBtn: summativBtn, view: summativView, hide: [contentRenderer],
+            getSelection: () => ({ cls: classSelect.value, assId: assignmentSelect.value }),
+        });
+    }
 
     // Initial Trigger
     checkAuth();

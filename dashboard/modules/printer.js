@@ -1,5 +1,6 @@
 import { parseSimpleMarkdown } from './utils.js';
 import { escapeHtml, sanitizeAnswerHtml } from './sanitize.js';
+import { SKALA, istSkala5, skalaVon, farbKlasse, gesamtwert, gesamtText } from './bewertung.js';
 
 const pickFirstNonEmpty = (...values) => {
     for (const value of values) {
@@ -197,6 +198,10 @@ export const generatePrintHTML = (feedbackList, className, assignmentName, mode,
             <div class="header">
                 <h2>Feedback: ${safeAssignmentName}</h2>
                 <p><strong>Sch&uuml;ler:in:</strong> ${escapeHtml(fb.student_name)} | <strong>Erstellt am:</strong> ${date}</p>
+                ${(() => {
+                    const g = includePoints ? gesamtwert(fb.results) : null;
+                    return g ? `<p class="gesamt-line"><strong>Gesamtwert:</strong> ${escapeHtml(gesamtText(g))} <span style="color:#666;">(Vollst&auml;ndigkeit doppelt gewichtet, ${g.fragen} Fragen)</span></p>` : '';
+                })()}
             </div>
             <hr>
             <div class="feedback-list">`;
@@ -215,14 +220,14 @@ export const generatePrintHTML = (feedbackList, className, assignmentName, mode,
                     lastSection = currentSection;
                 }
 
-                let colorClass = 'score-low';
-                if (item.score === 2) colorClass = 'score-mid';
-                if (item.score === 3) colorClass = 'score-high';
-
                 const formattedQuestion = parseSimpleMarkdown(String(item.question_text || ''));
                 let scoreBadge = '';
-                if (includePoints) {
-                    scoreBadge = `<span class="badge ${colorClass}">Punkte: ${escapeHtml(item.score)}</span>`;
+                if (includePoints && istSkala5(item)) {
+                    const v = Number(item.completeness_score) || 0;
+                    const k = Number(item.correctness_score) || 0;
+                    scoreBadge = `<span class="badge ${farbKlasse(v, SKALA)}">Vollst&auml;ndigkeit ${v}/5</span> <span class="badge ${farbKlasse(k, SKALA)}">Korrektheit ${k}/5</span>`;
+                } else if (includePoints) {
+                    scoreBadge = `<span class="badge ${farbKlasse(item.score, skalaVon(item))}">Punkte: ${escapeHtml(item.score)}/3</span>`;
                 }
 
                 bodyContent += `

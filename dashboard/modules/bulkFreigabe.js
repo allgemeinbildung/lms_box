@@ -10,6 +10,8 @@
 
 import { publishFeedback } from './api.js';
 import { getFilteredFeedbackData } from './feedback.js';
+import { eintragSkala5 } from './bewertung.js';
+import { SUMMATIV_FUER_LERNENDE } from '../../js/summativ-flag.js';
 
 // ─── Internal helpers ──────────────────────────────────────────────────────
 
@@ -53,6 +55,8 @@ const applySettingsToCard = (card, settings, released) => {
     if (kurzCb) kurzCb.checked = settings.kurzbericht;
     if (detailCb) detailCb.checked = settings.ausfuehrlich;
     if (punkteCb) punkteCb.checked = settings.punkte;
+    const loesungCb = panel.querySelector('.release-check-loesung');
+    if (loesungCb) loesungCb.checked = settings.loesung;
 
     if (btn) {
         btn.style.background = released ? '#dc2626' : '#16a34a';
@@ -121,6 +125,13 @@ export const setupBulkFreigabe = (triggerBtn, getAssId) => {
                 <span>🔑 <strong>Lösungsschlüssel</strong></span>
             </label>
         </div>
+
+        ${SUMMATIV_FUER_LERNENDE ? `<div id="bulk-lock-hint" style="color:#9a3412; margin-bottom:12px; line-height:1.4;">
+            🔒 Eine Freigabe einer Bewertung 0–5 sperrt die Editoren der Lernenden in den bewerteten
+            Teilaufgaben, bis sie zurückgezogen wird (nur auf der Seite, nicht in der Datenbank).
+        </div>` : `<div id="bulk-skala5-hint" style="color:#334155; margin-bottom:12px; line-height:1.4;">
+            Bewertungen 0–5 werden nicht freigegeben (nur für die Lehrperson); «Alle zurückziehen» gilt für alle.
+        </div>`}
 
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button id="bulk-release-btn"
@@ -207,6 +218,7 @@ export const setupBulkFreigabe = (triggerBtn, getAssId) => {
 
         let successCount = 0;
         let errorCount = 0;
+        let skippedCount = 0;   // 0-5 entries while SUMMATIV_FUER_LERNENDE is false
 
         for (let i = 0; i < cards.length; i++) {
             const card = cards[i];
@@ -228,6 +240,10 @@ export const setupBulkFreigabe = (triggerBtn, getAssId) => {
                     feedbackItem = { results: feedbackData.results, date_str: feedbackData.date_str };
                 }
                 
+                if (released && !SUMMATIV_FUER_LERNENDE && eintragSkala5(feedbackItem)) {
+                    skippedCount++;
+                    continue;
+                }
                 // Filter out empty answers before publishing to student
                 const filteredItem = getFilteredFeedbackData(feedbackItem, card);
                 const result = await publishFeedback(studentKey, assId, filteredItem, settings, released);
@@ -236,6 +252,7 @@ export const setupBulkFreigabe = (triggerBtn, getAssId) => {
                     successCount++;
                     // Sync the individual card's publish-panel UI
                     applySettingsToCard(card, settings, released);
+                    if (!released) card.querySelector('.release-withdraw-btn')?.remove();
                 } else {
                     errorCount++;
                 }
@@ -253,11 +270,12 @@ export const setupBulkFreigabe = (triggerBtn, getAssId) => {
         releaseBtn.disabled = false;
         withdrawBtn.disabled = false;
 
+        const skipped = skippedCount ? ` ${skippedCount} mit Bewertung 0–5 übersprungen (nicht für Lernende).` : '';
         if (errorCount === 0) {
             const action = released ? 'freigegeben' : 'zurückgezogen';
-            showStatus(`✅ ${successCount} Schüler*innen ${action}.`, '#16a34a');
+            showStatus(`✅ ${successCount} Schüler*innen ${action}.${skipped}`, '#16a34a');
         } else {
-            showStatus(`⚠️ ${successCount} OK, ${errorCount} Fehler.`, '#b45309');
+            showStatus(`⚠️ ${successCount} OK, ${errorCount} Fehler.${skipped}`, '#b45309');
         }
     };
 

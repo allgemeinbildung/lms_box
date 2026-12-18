@@ -10,6 +10,7 @@
 import { getFormativStatus, requestFormativ } from './api.js';
 import { attemptsOf, renderAttempts, addQuestion, emptyCounts, announce, el } from './formativ-trail.js';
 import { setFormativCounts } from './progress.js';
+import { isLocked } from './renderer.js';
 
 const sanitize = (s) => String(s).replace(/[^a-zA-Z0-9-_]/g, '-');
 const slotKey = (subId, questionId) => `${subId}::${questionId}`;
@@ -77,6 +78,9 @@ function attach({ question, subId, assignmentId, slot, max, onChange }) {
     renderButton();
 
     button.addEventListener('click', async () => {
+        // Assessed and released (0-5): the bar is hidden (index.html), and a click that
+        // still gets here asks for nothing.
+        if (isLocked()) return;
         const text = quill.root.innerHTML;
         const words = quill.getText().trim().split(/\s+/).filter(Boolean).length;
         if (words < MIN_WORDS) {
@@ -111,7 +115,7 @@ function attach({ question, subId, assignmentId, slot, max, onChange }) {
                 live.textContent = e.message || 'Die Rückmeldung ist gerade nicht verfügbar. Dein Versuch zählt nicht.';
             }
         } finally {
-            quill.enable(true);
+            quill.enable(!isLocked());   // a lock that came in meanwhile stays
         }
     });
     return field;

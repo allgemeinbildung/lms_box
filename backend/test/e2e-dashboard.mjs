@@ -22,6 +22,7 @@ import { publicCopy } from '../scripts/public-assignment.mjs';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { sanitizerCases } from './sanitize.test.mjs';
+import { gesamtwert as gesamtwertJs, scoreAus, ganzzahl } from '../../dashboard/modules/bewertung.js';
 
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/;
 for (const name of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'FIREBASE_EMULATOR_HUB']) {
@@ -149,6 +150,10 @@ const model = await startFakeModel({ port: Number(modelUrl.port) });
 // `student_name` and `class_name` at the top level. It also puts a `student_name` INTO the
 // history entry (the real one does not) so the test can show that the dashboard strips
 // names before it writes to Firestore.
+// Anna and the others get the OLD format (0-3, no `skala`), as files written before 06.11.2026;
+// Ben gets the summative 0-5 format (`skala: 5`, completeness/correctness, `gesamt`), with the
+// arithmetic of evaluator/bewertung.py (Python tests: evaluator/test_bewertung.py).
+const SKALA5_NAME = 'Ben Muster';
 
 const evaluatorCalls = [];
 const evaluatorFiles = new Map();
@@ -160,6 +165,17 @@ function evaluate(body) {
     for (const [subId, master] of Object.entries(ASSIGNMENT.subAssignments)) {
         for (const q of master.questions) {
             const given = (subs[subId]?.answers || []).some((a) => a.questionId === q.id);
+            if (body.studentName === SKALA5_NAME) {
+                const [v, k] = given ? [3, 5] : [0, 0];
+                results.push({
+                    question_id: `${subId}_${q.id}`, question_text: q.text, skala: 5,
+                    completeness_score: v, correctness_score: k, score: scoreAus(v, k),
+                    elements_total: 3, elements_found: given ? 2 : 0,
+                    concise_feedback: given ? '◐ teilweise – es fehlt der Zug' : '⭕ fehlt',
+                    detailed_feedback: given ? `Fiktiv summativ zu ${q.id}.${SOLUTION_SUFFIX}` : `Keine Antwort vorhanden.${SOLUTION_SUFFIX}`,
+                });
+                continue;
+            }
             results.push({
                 question_id: `${subId}_${q.id}`,
                 question_text: hostile ? EVIL_QTEXT : q.text,
@@ -186,7 +202,9 @@ const evaluator = http.createServer(async (req, res) => {
         if (!body.assignmentId || !body.studentData || !body.studentName) return send(400, { error: 'Missing data' });
         const file = evaluatorFiles.get(fileKey(body))
             || { student_name: body.studentName, class_name: body.className, assignment_id: body.assignmentId, history: [] };
-        file.history.push({ timestamp: 1791900000, date_str: body.studentName === MAL_NAME ? EVIL_DATE : '13.10.2026 15:00', student_name: body.studentName, results: evaluate(body) });
+        const entry = { timestamp: 1791900000, date_str: body.studentName === MAL_NAME ? EVIL_DATE : '13.10.2026 15:00', student_name: body.studentName, results: evaluate(body) };
+        if (body.studentName === SKALA5_NAME) Object.assign(entry, { skala: 5, gesamt: { ...gesamtwertJs(entry.results), skala: 5 } });
+        file.history.push(entry);
         evaluatorFiles.set(fileKey(body), file);
         return send(200, file);
     }
@@ -198,7 +216,17 @@ const evaluator = http.createServer(async (req, res) => {
         const file = evaluatorFiles.get(fileKey(body));
         const result = file?.history.at(-1).results.find((r) => r.question_id === body.questionId);
         if (!result) return send(404, { error: 'Feedback file not found' });
-        Object.assign(result, { score: Number(body.score), concise_feedback: body.concise_feedback, detailed_feedback: body.detailed_feedback, manually_edited: true });
+        if (result.skala === 5) {
+            // as live_server.py: completeness/correctness set, score and gesamt derived
+            const v = ganzzahl(body.completeness_score) ?? result.completeness_score;
+            const k = v === 0 ? 0 : (ganzzahl(body.correctness_score) ?? result.correctness_score);
+            Object.assign(result, { completeness_score: v, correctness_score: k, score: scoreAus(v, k) });
+            const entry = file.history.at(-1);
+            entry.gesamt = { ...gesamtwertJs(entry.results), skala: 5 };
+        } else {
+            result.score = Number(body.score);
+        }
+        Object.assign(result, { concise_feedback: body.concise_feedback, detailed_feedback: body.detailed_feedback, manually_edited: true });
         return send(200, { status: 'success', data: file });
     }
     return send(404, { error: 'unknown route' });
@@ -210,8 +238,17 @@ const EVALUATOR = `http://127.0.0.1:${evaluator.address().port}`;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const SERVED = /^\/(index\.html|js\/[\w.-]+\.js|css\/[\w.-]+\.css|dashboard\/(liveview\.html|liveview\.js|teacher\.css|modules\/[\w.-]+\.js))$/;
+// js/summativ-flag.js is false in the repo (no release of 0-5 to students). The steps up to (d8) test
+// the release behind it and get a copy with `true`; step (d8-aus) gets the file as it is.
+let flagAn = true;
 const server = http.createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (path === '/js/summativ-flag.js') {
+        const original = await readFile(join(APP, 'js', 'summativ-flag.js'), 'utf8');
+        res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
+        res.end(flagAn ? original.replace('SUMMATIV_FUER_LERNENDE = false', 'SUMMATIV_FUER_LERNENDE = true') : original);
+        return;
+    }
     const file = normalize(join(APP, path));
     if (!file.startsWith(APP + sep) || !SERVED.test(path)) { res.writeHead(404); res.end(); return; }
     try {
@@ -485,7 +522,14 @@ try {
     });
 
     const annaPanel = () => card(tp, 'Anna Beispiel').locator('.publish-panel');
-    const released = () => docData(`feedbackReleased/${pairId(ANNA)}`);
+    /** The released copy without its server time (checked here: every release carries `publishedAt`). */
+    const withoutTime = (r) => {
+        if (!r) return r;
+        assert.ok(r.publishedAt instanceof Timestamp, 'a release carries publishedAt');
+        const { publishedAt, ...rest } = r;
+        return rest;
+    };
+    const released = async () => withoutTime(await docData(`feedbackReleased/${pairId(ANNA)}`));
 
     await step('(d1) assessment through the fake evaluator: class id and roster name go out, nothing is in Firestore yet', async () => {
         const before = evaluatorCalls.length;
@@ -508,7 +552,10 @@ try {
         assert.ok(evaluatorCalls.some((c) => c.route === '/get_master_assignment' && c.body.assignmentId === A));
 
         const slot = card(tp, 'Anna Beispiel').locator(`.inline-feedback[data-qid="${SUB}_q1"]`);
-        assert.match(await slot.evaluate((e) => e.textContent), /Punkte: 2/);
+        assert.match(await slot.evaluate((e) => e.textContent), /Punkte: 2\/3/, 'old format: read as 0-3, not as 0-5');
+        assert.equal(await slot.locator('.wert-v').count(), 0);
+        assert.equal(await card(tp, 'Anna Beispiel').locator('.feedback-controls-header .gesamt-wert').innerText(), 'Altformat 0–3');
+        assert.equal(await card(tp, 'Anna Beispiel').locator('.gesamt-badge').count(), 0, 'no overall value for the old format');
         assert.equal(await docData(`feedback/${pairId(ANNA)}`), null);
         assert.equal(await released(), null);
     });
@@ -604,6 +651,160 @@ try {
         const text = await reloadStudent(ap, TEXT_1);
         assert.doesNotMatch(text, /Fiktiv|\d Punkte|Alles korrekt|Zweiundvierzig/);
         assert.match(text, /Simulierter Hinweis/, 'her formativ feedback is still there');
+    });
+
+    const benCard = () => card(tp, 'Ben Muster');
+    const benSlot = (q) => benCard().locator(`.inline-feedback[data-qid="${SUB}_${q}"]`);
+    const benReleased = () => docData(`feedbackReleased/${pairId(BEN)}`);
+
+    await step('(d6) summative 0-5: completeness and correctness per question, overall value per student', async () => {
+        await benCard().locator('.live-feedback-btn').click();
+        await benCard().locator('.publish-panel').waitFor();
+        if (!(await benCard().evaluate((c) => c.classList.contains('open')))) await benCard().locator('.student-header').click();
+        const q1 = await benSlot('q1').innerText();
+        assert.match(q1, /Vollständigkeit 3\/5 \(2 von 3\)/);
+        assert.match(q1, /Korrektheit 5\/5/);
+        assert.match(q1, /= 4\/5/, 'score = round((2·3 + 5) / 3) = 4');
+        assert.doesNotMatch(q1, /Punkte: \d\/3/);
+        assert.match(await benSlot('q2').innerText(), /Vollständigkeit 0\/5[\s\S]*Korrektheit 0\/5/);
+        // (2·3 + 5 + 0) / 6 = 1.83 -> 1.8 ; 11/30 = 36.7 % -> 37
+        assert.equal(await benCard().locator('.feedback-controls-header .gesamt-wert').innerText(), 'Gesamt 1.8/5 · 37 %');
+        assert.equal(await benCard().locator('.gesamt-badge').innerText(), 'Σ 1.8/5 · 37 %');
+        assert.equal(await benSlot('q1').getAttribute('data-skala'), '5');
+    });
+
+    await step('(d7) the teacher edits both values; score and overall value follow; completeness 0 forces correctness 0', async () => {
+        await benSlot('q1').locator('.feedback-edit-btn').click();
+        assert.equal(await benSlot('q1').locator('.edit-score').count(), 0, 'no 0-3 points field for a 0-5 result');
+        assert.equal(await benSlot('q1').locator('.edit-completeness option').count(), 6);
+        await benSlot('q1').locator('.edit-completeness').selectOption('0');
+        assert.equal(await benSlot('q1').locator('.edit-correctness').inputValue(), '0');
+        await benSlot('q1').locator('.edit-completeness').selectOption('5');
+        await benSlot('q1').locator('.edit-correctness').selectOption('4');
+        assert.equal(await benSlot('q1').locator('.edit-score-preview').innerText(), 'Punkte = 5/5');
+        const before = evaluatorCalls.length;
+        await benSlot('q1').locator('.edit-save-btn').click();
+        await benSlot('q1').locator('.wert-v', { hasText: 'Vollständigkeit 5/5' }).waitFor();
+        const call = evaluatorCalls.slice(before).find((c) => c.route === '/update_feedback');
+        assert.equal(call.body.completeness_score, 5);
+        assert.equal(call.body.correctness_score, 4);
+        assert.equal(call.body.score, 5);
+        assert.equal(call.body.studentName, 'Ben Muster');
+        // (2·5 + 4 + 0) / 6 = 2.33 -> 2.3 ; 14/30 = 46.7 % -> 47
+        assert.equal(await benCard().locator('.gesamt-badge').innerText(), 'Σ 2.3/5 · 47 %');
+
+        // «OK» on a 0-5 result: 5/5, not the old 3
+        await benSlot('q2').locator('.feedback-ok-btn').click();
+        await benSlot('q2').locator('.wert-v', { hasText: 'Vollständigkeit 5/5' }).waitFor();
+        const ok = evaluatorCalls.filter((c) => c.route === '/update_feedback').at(-1);
+        assert.deepEqual([ok.body.completeness_score, ok.body.correctness_score, ok.body.score], [5, 5, 5]);
+        // (14 + 15) / 6 = 4.83 -> 4.8 ; 29/30 = 96.7 % -> 97
+        assert.equal(await benCard().locator('.feedback-controls-header .gesamt-wert').innerText(), 'Gesamt 4.8/5 · 97 %');
+        assert.equal(await benCard().locator('.gesamt-badge').innerText(), 'Σ 4.8/5 · 97 %');
+        // undo brings 0/0 back
+        await benSlot('q2').locator('.feedback-undo-btn').click();
+        await benSlot('q2').locator('.wert-v', { hasText: 'Vollständigkeit 0/5' }).waitFor();
+        assert.equal(await benCard().locator('.gesamt-badge').innerText(), 'Σ 2.3/5 · 47 %');
+    });
+
+    await step('(d8-aus) flag off (repo state): no release of a 0-5 entry, no lock hint; the class release skips it; old format unchanged', async () => {
+        assert.match(await readFile(join(APP, 'js', 'summativ-flag.js'), 'utf8'), /SUMMATIV_FUER_LERNENDE = false;/, 'the repo keeps the flag off');
+        flagAn = false;
+        const tp2 = await teacherCtx.newPage();
+        try {
+            await tp2.goto(DASHBOARD_URL);
+            await tp2.locator('#login-overlay').waitFor({ state: 'hidden' });
+            await tp2.locator('#class-select option[value="TestA"]').waitFor({ state: 'attached' });
+            await tp2.locator('#class-select').selectOption('TestA');
+            await tp2.locator(`#assignment-select option[value="${A}"]`).waitFor({ state: 'attached' });
+            await tp2.locator('#assignment-select').selectOption(A);
+            const ben2 = card(tp2, 'Ben Muster').locator('.publish-panel');
+            const anna2 = card(tp2, 'Anna Beispiel').locator('.publish-panel');
+            await ben2.waitFor();
+            await anna2.waitFor();
+            assert.equal(await ben2.locator('.release-off-note').innerText(), 'Bewertung 0–5: nur für die Lehrperson, keine Freigabe an Lernende.');
+            assert.equal(await ben2.locator('.release-toggle-btn, .release-withdraw-btn, .release-check-punkte, .release-lock-hint').count(), 0, 'no release control, no lock hint');
+            assert.equal(await anna2.locator('.release-toggle-btn').count(), 1, 'old format: release as before');
+            assert.equal(await anna2.locator('.release-lock-hint').isVisible(), false);
+
+            await tp2.locator('#bulk-freigabe-btn').click();
+            assert.equal(await tp2.locator('#bulk-lock-hint').count(), 0);
+            assert.equal(await tp2.locator('#bulk-skala5-hint').isVisible(), true);
+            // Anna's settings from (d3), so that the class run leaves her feedback/{pairDoc} as it was (step f reads them)
+            await tp2.locator('#bulk-check-kurz').uncheck();
+            await tp2.locator('#bulk-check-loesung').check();
+            await tp2.locator('#bulk-release-btn').click();
+            await tp2.locator('#bulk-freigabe-status', { hasText: '✅' }).waitFor();
+            assert.match(await tp2.locator('#bulk-freigabe-status').innerText(), /1 mit Bewertung 0–5 übersprungen/);
+            assert.equal(await benReleased(), null, 'Ben (0-5) was not released');
+            assert.ok(await released(), 'Anna (old format) was released');
+            await tp2.locator('#bulk-withdraw-btn').click();
+            await until('Anna withdrawn', async () => (await released()) === null);
+            assert.equal(await benReleased(), null);
+            const text = await reloadStudent(bp, TEXT_BEN);
+            assert.doesNotMatch(text, /\/5|Bewertet am|Gesamt Aufgabe/);
+            assert.equal(await bp.locator('.ql-editor').first().getAttribute('contenteditable'), 'true');
+        } finally {
+            await tp2.close();
+            flagAn = true;
+        }
+    });
+
+    await step('(d8) release of a 0-5 result: score, completeness, correctness, skala and the overall value reach the student; element counts do not', async () => {
+        const panel = benCard().locator('.publish-panel');
+        assert.equal(await panel.locator('.release-check-punkte').isChecked(), true, 'default: points on');
+        assert.equal(await panel.locator('.release-lock-hint').isVisible(), true, 'the preview says that a 0-5 release locks the editors');
+        assert.equal(await annaPanel().locator('.release-lock-hint').isVisible(), false, 'an old-format release does not lock: no hint');
+        await panel.locator('.release-toggle-btn').click();
+        await panel.locator('.release-status', { hasText: '✓ Freigegeben' }).waitFor();
+        const rel = await benReleased();
+        assert.ok(rel.publishedAt instanceof Timestamp);
+        assert.deepEqual(rel.results.map((r) => Object.keys(r).sort()),
+            [['completeness_score', 'concise_feedback', 'correctness_score', 'detailed_feedback', 'question_id', 'question_text', 'score', 'skala']],
+            'q2 has no answer and is not released; no elements_total/elements_found/unsicher reach the student');
+        assert.deepEqual([rel.results[0].score, rel.results[0].completeness_score, rel.results[0].correctness_score, rel.results[0].skala], [5, 5, 4, 5]);
+        assert.equal(rel.skala, 5);
+        assert.deepEqual(rel.gesamt, { wert: 2.3, prozent: 47, fragen: 2, skala: 5 }, 'the released overall value counts the unanswered q2 with 0');
+        assert.equal(rel.date_str, '13.10.2026 15:00');
+        assert.doesNotMatch(JSON.stringify(rel), /Ben|Muster|student_name|class_name/);
+        const full = await docData(`feedback/${pairId(BEN)}`);
+        assert.equal(full.skala, 5);
+        assert.deepEqual(full.gesamt, { wert: 2.3, prozent: 47, fragen: 2, skala: 5 }, 'the overall value counts the unanswered q2 with 0');
+        assert.equal(full.results.length, 1, 'the teacher copy is the filtered release item, as before');
+        assert.equal(full.results[0].completeness_score, 5);
+        assert.doesNotMatch(JSON.stringify(full), /Ben|Muster/);
+
+        // Ben's page: numbers, overall value, «Bewertet am», locked editor, no formativ button
+        const text = await reloadStudent(bp, TEXT_BEN);
+        assert.match(text, /5\/5/);
+        assert.match(text, /Vollständigkeit 5\/5/);
+        assert.match(text, /Korrektheit 4\/5/);
+        assert.match(text, /Gesamt Aufgabe:\s*2\.3\/5 · 47 %/);
+        assert.equal(await bp.locator('.bewertet-hinweis').innerText(), 'Bewertet am 13.10.2026');
+        assert.equal(await bp.locator('.ql-editor').first().getAttribute('contenteditable'), 'false');
+        assert.equal(await bp.locator('.formativ-button').first().isVisible(), false, 'formativ is hidden while locked');
+
+        // the points switched off: no numbers, no overall value - but still locked
+        await panel.locator('.release-check-punkte').uncheck();
+        await until('released copy without points', async () => (await benReleased())?.releaseSettings.punkte === false);
+        const ohne = await benReleased();
+        assert.equal(ohne.gesamt, undefined);
+        assert.equal(ohne.skala, 5);
+        assert.deepEqual(Object.keys(ohne.results[0]).sort(), ['concise_feedback', 'detailed_feedback', 'question_id', 'question_text', 'skala']);
+        const text2 = await reloadStudent(bp, TEXT_BEN);
+        assert.doesNotMatch(text2, /\/5|Gesamt/);
+        assert.equal(await bp.locator('.ql-editor').first().getAttribute('contenteditable'), 'false');
+        await panel.locator('.release-check-punkte').check();
+        await until('released copy with points', async () => (await benReleased())?.releaseSettings.punkte === true);
+
+        await panel.locator('.release-toggle-btn').click();
+        await panel.locator('.release-status', { hasText: '✓ Zurückgezogen' }).waitFor();
+        assert.equal(await benReleased(), null);
+        // withdrawn: editable again, the formativ button is back
+        const text3 = await reloadStudent(bp, TEXT_BEN);
+        assert.doesNotMatch(text3, /Bewertet am|Gesamt Aufgabe/);
+        assert.equal(await bp.locator('.ql-editor').first().getAttribute('contenteditable'), 'true');
+        assert.equal(await bp.locator('.formativ-button').first().isVisible(), true);
     });
 
     // ---- (g)–(l): hostile drafts, lookup by uid, invented assignments --------------------------
@@ -901,6 +1102,9 @@ try {
         assert.equal(await annaPanel().locator('.release-check-kurz').isChecked(), false, 'release settings come back from feedback/{pairDoc}');
         assert.equal(await annaPanel().locator('.release-check-loesung').isChecked(), true);
         assert.doesNotMatch(await tp.locator('body').innerText(), new RegExp(TEXT_GHOST));
+        await benCard().locator('.gesamt-badge', { hasText: 'Σ 2.3/5 · 47 %' }).waitFor();   // from /get_feedback after the reload
+        assert.match(await benSlot('q1').evaluate((e) => e.textContent), /Vollständigkeit 5\/5[\s\S]*Korrektheit 4\/5/);
+        assert.match(await card(tp, 'Anna Beispiel').locator(`.inline-feedback[data-qid="${SUB}_q1"]`).evaluate((e) => e.textContent), /Punkte: 3\/3/);
 
         await tp.locator('#logout-btn').click();
         await tp.locator('#login-overlay.visible').waitFor();
