@@ -320,3 +320,7 @@ html[data-theme="dark"] #action-container button:disabled { color: var(--c-card-
 html[data-theme="dark"] .formativ-button { color: #0d6efd; }
 html[data-theme="dark"] .formativ-button:disabled { color: #6c757d; }
 html[data-theme="dark"] #action-container button:not(:disabled) { color: #fff; }
+
+/* Schreibspur (js/schreibspur.js): eingefügter Text und Tippmuster am Feld sichtbar */
+.spur-hinweis { margin: 0.3em 0 0; font-size: 0.85em; color: #8a5a00; }
+.spur-hinweis[hidden] { display: none; }

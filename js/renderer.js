@@ -5,6 +5,7 @@
 //
 import { saveDraft, reportPaste } from './api.js';
 import { guardEditor } from './pasteGuard.js';
+import { spurId, spurEingefuegt, spurSchnell, spurZuruecksetzen, spurText, beobachteTasten, SCHNELL_LAUF } from './schreibspur.js';
 import * as storage from './storage.js';
 import { watchProgress } from './progress.js';
 
@@ -356,12 +357,32 @@ function renderQuill(data, assignmentId, subId, initialAnswers, assignmentData) 
             isActive: () => !isInitializing && closed !== 'committed',
             report: (event) => (guest ? Promise.resolve() : reportPaste(assignmentId, subId, question.id, event)),
             showMessage: (message) => showTemporaryMessage(message, quill.root),
+            onFinding: (kind, chars) => { spurEingefuegt(spur, chars); zeigeSpur(); },
+        });
+
+        // Schreibspur (schreibspur.js): eingefügter Text und Tippmuster am Feld, auch im Druck.
+        // Text, der schon beim Laden im Feld steht, bleibt unmarkiert.
+        const spur = spurId(assignmentId, subId, question.id);
+        const spurHinweis = document.createElement('p');
+        spurHinweis.className = 'spur-hinweis';
+        spurHinweis.setAttribute('role', 'status');
+        questionBlock.appendChild(spurHinweis);
+        const zeigeSpur = () => {
+            const t = spurText(spur);
+            spurHinweis.textContent = t;
+            spurHinweis.hidden = !t;
+        };
+        zeigeSpur();
+        beobachteTasten(quill.root, (lauf) => {
+            if (isInitializing || closed === 'committed') return;
+            if (lauf >= SCHNELL_LAUF) { spurSchnell(spur, lauf); zeigeSpur(); }
         });
 
         quill.on('text-change', (delta, oldDelta, source) => {
             // Block saves during initialization: setting innerHTML triggers Quill's
             // MutationObserver with source='user', which must not cause a cloud save.
             if (isInitializing || source !== 'user' || closed === 'committed') return;
+            if (quill.getText().trim() === '' && spurText(spur)) { spurZuruecksetzen(spur); zeigeSpur(); }
             recordEdit();
         });
     });

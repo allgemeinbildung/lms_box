@@ -9,6 +9,8 @@
 //    drop   text dragged into the editor got past the block
 //    bulk   one change inserted BULK_CHARS or more characters
 //    fast   FAST_CHARS or more in FAST_WINDOW_MS — faster than anyone types
+//  Every finding also goes to `onFinding` (optional): the Schreibspur at the field
+//  (schreibspur.js) marks it on screen and in print. The block itself stays.
 //  Not counted: text the student deleted in this editor before (undo, moving own
 //  text), text already in the editor, and a held-down key (few distinct characters).
 //  A finding is a hint, not proof: dictation can insert a whole sentence at once.
@@ -47,10 +49,11 @@ const distinctChars = (text) => new Set(text.replace(/\s/g, '')).size;
  * @param {object} quill
  * @param {{ isActive: () => boolean,
  *           report: (event: {kind: string, chars: number, excerpt: string}) => Promise<void>,
- *           showMessage: (message: string) => void }} options
+ *           showMessage: (message: string) => void,
+ *           onFinding?: (kind: string, chars: number) => void }} options
  *   isActive: false while the page fills the editor itself.
  */
-export function guardEditor(quill, { isActive, report, showMessage }) {
+export function guardEditor(quill, { isActive, report, showMessage, onFinding }) {
     let nativeKind = null;       // 'paste' | 'drop' from beforeinput, until nativeUntil
     let nativeUntil = 0;
     let deletedText = '';
@@ -59,6 +62,7 @@ export function guardEditor(quill, { isActive, report, showMessage }) {
     let reports = 0;
 
     const send = (kind, text) => {
+        try { onFinding?.(kind, text.length); } catch { /* the mark is a hint, never a reason to fail */ }
         if (reports >= MAX_REPORTS) return;
         reports += 1;
         showMessage(NOTICED_MESSAGE);
