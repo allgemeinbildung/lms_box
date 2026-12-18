@@ -172,6 +172,17 @@ function buildRequest({ assignmentId, subId, assignment, sub, question, solution
     return body;
 }
 
+/**
+ * What the student saw at the previous attempt, in formativ's request shape (`frueher`, SCHEMA §1b).
+ * Only real verdicts count; a purely technical result is never passed on. null if nothing usable.
+ */
+function earlierFeedback(result) {
+    const rows = (result?.kriterien || [])
+        .filter((k) => k && typeof k.id === 'string' && typeof k.hinweis === 'string' && k.status !== 'nicht_beurteilbar')
+        .map((k) => ({ id: k.id, status: k.status, hinweis: k.hinweis.slice(0, 480) }));
+    return rows.length ? rows.slice(0, 6) : null;
+}
+
 /** Retry only makes sense if at least one reason is technical (SCHEMA §4). */
 function isTechnicalFailure(result) {
     if (!result || result.zustand !== 'nicht_verfuegbar') return false;
@@ -373,6 +384,10 @@ async function requestFeedback({ uid, studentInfo, assignmentId, subId, question
         throw e;
     }
     const previous = reservation.previous;
+    // Second attempt: tell formativ what the student was shown last time (status + hint only,
+    // no text, no name), so the hint can start from what changed and not repeat itself.
+    const shown = previous?.state === 'done' ? earlierFeedback(previous.result) : null;
+    if (shown) body.frueher = shown;
 
     const started = Date.now();
     const { status: httpStatus, data, error } = await callFormativ(body, deps.formativ);
@@ -495,6 +510,6 @@ function firestoreStore(db, fields = {}) {
 module.exports = {
     FormativError, htmlToText, stripMarkdown, maskOwnName, pseudonym, slotKey, findQuestion,
     autoRubrik, formativConfig, AUTO_RUBRIK_VERSION, statusTeacher,
-    buildRequest, isTechnicalFailure, publicResult, callFormativ, requestFeedback, status, gcsStore, firestoreStore, usagePath,
+    buildRequest, earlierFeedback, isTechnicalFailure, publicResult, callFormativ, requestFeedback, status, gcsStore, firestoreStore, usagePath,
     MIN_WORDS, MAX_VERSUCHE, attemptCount,
 };
