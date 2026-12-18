@@ -1,5 +1,6 @@
 import { state } from './state.js';
 import { getMasterAssignment, getFeedback, fetchDraftContent } from './api.js';
+import { istSkala5, gesamtwert } from './bewertung.js';
 
 export const setupAnalysisExport = (exportBtn, getSelections) => {
     exportBtn.addEventListener('click', async () => {
@@ -28,8 +29,9 @@ export const setupAnalysisExport = (exportBtn, getSelections) => {
         } catch (e) { console.error("Export: Master fetch failed", e); }
 
         // 2. CSV Header
-        const headerRow = ["Name", "Bewertungs-Datum", "Summe Punkte", "Durchschnitt"];
-        questionsMap.forEach(q => headerRow.push(`${q.label} Punkte`));
+        // Skala 5 = summative 0-5 (since 06.11.2026); 3 = old format, points 0-3 = correctness.
+        const headerRow = ["Name", "Bewertungs-Datum", "Skala", "Summe Punkte", "Durchschnitt", "Gesamtwert (0-5)", "Gesamtwert %"];
+        questionsMap.forEach(q => headerRow.push(`${q.label} Punkte`, `${q.label} Vollständigkeit`, `${q.label} Korrektheit`));
 
         const csvRows = [headerRow.join(";")];
 
@@ -38,7 +40,7 @@ export const setupAnalysisExport = (exportBtn, getSelections) => {
         const studentNames = Object.keys(students).sort();
 
         for (const name of studentNames) {
-            let row = [name, "-", "0", "0"];
+            let row = [name, "-", "-", "0", "0", "-", "-"];
             let feedbackScores = {};
 
             try {
@@ -53,20 +55,26 @@ export const setupAnalysisExport = (exportBtn, getSelections) => {
 
                     if (latest.results) {
                         latest.results.forEach(r => {
-                            feedbackScores[r.question_id] = r.score;
+                            feedbackScores[r.question_id] = r;
                             totalScore += (r.score || 0);
                             count++;
                         });
                     }
-                    row[2] = totalScore;
-                    row[3] = count > 0 ? (totalScore / count).toFixed(2).replace('.', ',') : "0";
+                    const g = gesamtwert(latest.results);
+                    row[2] = g ? 5 : 3;
+                    row[3] = totalScore;
+                    row[4] = count > 0 ? (totalScore / count).toFixed(2).replace('.', ',') : "0";
+                    row[5] = g ? g.wert.toFixed(1).replace('.', ',') : "-";
+                    row[6] = g ? g.prozent : "-";
                 }
             } catch (e) { /* no feedback found */ }
 
             // Fill columns
             questionsMap.forEach(q => {
-                const s = feedbackScores[q.id];
-                row.push(s !== undefined ? s : "-");
+                const r = feedbackScores[q.id];
+                row.push(r !== undefined && r.score !== undefined ? r.score : "-");
+                row.push(r && istSkala5(r) ? r.completeness_score : "-");
+                row.push(r && istSkala5(r) ? r.correctness_score : "-");
             });
 
             csvRows.push(row.join(";"));

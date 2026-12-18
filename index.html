@@ -25,6 +25,14 @@
     })();</script>
     <!-- Light or dark look, told by the host page (vault/publish.js). Light unless told otherwise. -->
     <script src="js/theme.js"></script>
+    <!-- Released summative assessment (0-5): js/renderer.js setLocked() sets html[data-bewertet].
+         The editors are read-only, the formativ button is gone. CONTRACT.md, «Release of a 0–5 entry». -->
+    <style>
+        html[data-bewertet] .formativ-bar { display: none !important; }
+        html[data-bewertet] .ql-container .ql-editor { cursor: default; background: #f8fafc; color: #334155; }
+        .bewertet-hinweis { margin: 0 0 10px; padding: 4px 10px; border-radius: 6px; background: #e0f2fe; color: #075985; font-size: 0.85em; font-weight: 600; display: inline-block; }
+        .gesamt-aufgabe { margin: 12px 0 4px; padding: 6px 12px; border-radius: 6px; background: #f0f9ff; border: 1px solid #bae6fd; color: #0f172a; font-size: 0.9em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    </style>
 </head>
 
 <body>

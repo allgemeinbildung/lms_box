@@ -1,6 +1,8 @@
 import { showPrintDialog, printFeedback } from './printer.js';
 import { publishFeedback, updateFeedback } from './api.js';
 import { escapeHtml } from './sanitize.js';
+import { SKALA, istSkala5, skalaVon, scoreAus, gesamtwert, gesamtText, farbe, eintragSkala5 } from './bewertung.js';
+import { SUMMATIV_FUER_LERNENDE } from '../../js/summativ-flag.js';
 
 const pickFirstNonEmpty = (...values) => {
     for (const value of values) {
@@ -45,10 +47,15 @@ export const getFilteredFeedbackData = (item, card) => {
         return studentAnswer && studentAnswer.trim() !== '' && studentAnswer !== '<p><br></p>';
     });
 
-    return {
-        ...item,
-        results: filteredResults
-    };
+    // 0-5: the overall value counts EVERY question (unanswered ones as 0), so it is computed
+    // here from the unfiltered results, before the empty ones are dropped (CONTRACT.md,
+    // «Release of a 0–5 entry»).
+    const neu = eintragSkala5(item);
+    const g = neu ? gesamtwert(item.results) : null;
+    const out = { ...item, results: filteredResults };
+    if (neu) out.skala = SKALA;
+    if (g) out.gesamt = { ...g, skala: SKALA };
+    return out;
 };
 
 const getSolutionFromResult = (item, fallbackSlot) => {
@@ -82,6 +89,13 @@ export const showPublishPanel = (card, feedbackData, assignmentId, isPublished =
     const existing = card.querySelector('.publish-panel');
     if (existing) existing.remove();
 
+    const version = (versionIndex !== null && feedbackData.history && feedbackData.history[versionIndex])
+        ? feedbackData.history[versionIndex] : getCurrentFeedbackItem(feedbackData);
+    if (eintragSkala5(version) && !SUMMATIV_FUER_LERNENDE) {
+        showNoReleasePanel(card, assignmentId, isPublished, version, existingSettings);
+        return;
+    }
+
     const defaults = { kurzbericht: true, ausfuehrlich: true, punkte: true, loesung: false };
     const settings = existingSettings || defaults;
     const isReleased = { value: isPublished };
@@ -108,6 +122,7 @@ export const showPublishPanel = (card, feedbackData, assignmentId, isPublished =
             ${isPublished ? '🔒 Zurückziehen' : '🔓 Freigeben'}
         </button>
         <span class="release-status" style="color:#666;"></span>
+        <span class="release-lock-hint" style="display:none; flex-basis:100%; color:#9a3412;">🔒 Die Freigabe sperrt die Editoren der Lernenden in den bewerteten Teilaufgaben («Bewertet am …»). Zurückziehen gibt sie wieder frei. Die Sperre gilt nur auf der Seite, nicht in der Datenbank.</span>
     `;
 
     const btn = panel.querySelector('.release-toggle-btn');
@@ -126,6 +141,8 @@ export const showPublishPanel = (card, feedbackData, assignmentId, isPublished =
         }
         return getCurrentFeedbackItem(feedbackData);
     };
+    // Only a 0-5 release locks the student's editors; an old 0-3 one does not.
+    if (SUMMATIV_FUER_LERNENDE && eintragSkala5(getVersionToPublish())) panel.querySelector('.release-lock-hint').style.display = '';
 
     // Auto-save settings when a checkbox changes (only if already released)
     panel.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -167,6 +184,38 @@ export const showPublishPanel = (card, feedbackData, assignmentId, isPublished =
     const header = card.querySelector('.student-header');
     if (header) header.insertAdjacentElement('afterend', panel);
 };
+
+/**
+ * A 0-5 entry while SUMMATIV_FUER_LERNENDE is false: no release controls, only a note — and, if a
+ * release from earlier still exists, a button that withdraws it (CONTRACT.md, «Switched off for students»).
+ */
+function showNoReleasePanel(card, assignmentId, isPublished, version, settings) {
+    const panel = document.createElement('div');
+    panel.className = 'publish-panel publish-panel-ohne-freigabe';
+    panel.style.cssText = 'background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:8px 12px; margin:4px 0 0 0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:0.82em; color:#334155;';
+    const note = document.createElement('span');
+    note.className = 'release-off-note';
+    note.textContent = 'Bewertung 0–5: nur für die Lehrperson, keine Freigabe an Lernende.';
+    panel.appendChild(note);
+    if (isPublished) {
+        const status = document.createElement('span');
+        status.className = 'release-status';
+        const btn = document.createElement('button');
+        btn.className = 'release-withdraw-btn';
+        btn.textContent = '🔒 Frühere Freigabe zurückziehen';
+        btn.style.cssText = 'padding:3px 10px; border-radius:4px; border:none; cursor:pointer; font-weight:bold; background:#dc2626; color:white;';
+        btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            const result = await publishFeedback(card.dataset.studentKey, assignmentId,
+                getFilteredFeedbackData(version, card), settings || {}, false);
+            if (result.status === 'success') { btn.remove(); status.textContent = '✓ Zurückgezogen'; }
+            else { btn.disabled = false; status.textContent = '❌ Fehler'; }
+        });
+        panel.append(btn, status);
+    }
+    const header = card.querySelector('.student-header');
+    if (header) header.insertAdjacentElement('afterend', panel);
+}
 
 export const distributeFeedback = (feedbackData, container, versionIndex = null) => {
     // Clean existing header
@@ -225,8 +274,19 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
     if (previousItem) {
         const currStats = calculateStats(currentItem.results);
         const prevStats = calculateStats(previousItem.results);
-        const scoreDiff = currStats.totalScore - prevStats.totalScore;
         const ansDiff = currStats.answeredCount - prevStats.answeredCount;
+        // Points are compared only on the same scale: 0-5 by the overall value in percent,
+        // old 0-3 by the sum; from 0-3 to 0-5 there is no points comparison.
+        const currNeu = eintragSkala5(currentItem);
+        const prevNeu = eintragSkala5(previousItem);
+        let scoreDiff = null;
+        let scoreUnit = 'Pkt';
+        if (currNeu && prevNeu) {
+            scoreDiff = (gesamtwert(currentItem.results)?.prozent ?? 0) - (gesamtwert(previousItem.results)?.prozent ?? 0);
+            scoreUnit = '%';
+        } else if (!currNeu && !prevNeu) {
+            scoreDiff = currStats.totalScore - prevStats.totalScore;
+        }
 
         let scoreClass = 'color:#666';
         let scoreSign = '';
@@ -240,7 +300,7 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
 
         deltaHtml = `
             <span style="font-size:0.85em; margin-left:15px; border-left:1px solid #ccc; padding-left:10px;">
-                <span style="margin-right:8px; font-weight:bold; ${scoreClass}" title="Veränderung Punkte">${scoreSign}${scoreDiff} Pkt</span>
+                ${scoreDiff === null ? '' : `<span class="delta-score" style="margin-right:8px; font-weight:bold; ${scoreClass}" title="${scoreUnit === '%' ? 'Veränderung Gesamtwert' : 'Veränderung Punkte'}">${scoreSign}${scoreDiff} ${scoreUnit}</span>`}
                 <span style="font-weight:bold; ${ansClass}" title="Veränderung beantwortete Fragen">${ansSign}${ansDiff} Fragen</span>
             </span>
         `;
@@ -260,6 +320,7 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
             <span style="color:#555; margin-left:5px; margin-right:5px;">${escapeHtml(dateStr)}</span>
             ${versionLabel}
             ${versionSelectorHtml}
+            <span class="gesamt-wert" style="margin-left:12px; font-weight:bold;"></span>
             ${deltaHtml}
         </div>
         <button class="print-single-btn" style="border:none; background:none; cursor:pointer; font-size:1.2em;" title="Feedback drucken">🖨️</button>
@@ -315,6 +376,8 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
     });
 
     container.prepend(controlsHeader);
+    container._aktuellerEintrag = currentItem;
+    zeigeGesamtwert(container);
 
     // Clear slots first
     container.querySelectorAll('.inline-feedback').forEach(el => {
@@ -332,6 +395,7 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
                 const correctSolution = getSolutionFromResult(item, targetSlot);
 
                 targetSlot.dataset.score = item.score;
+                setzeWerteImSlot(targetSlot, item);
                 targetSlot.dataset.concise = item.concise_feedback;
                 targetSlot.dataset.detailed = item.detailed_feedback;
                 targetSlot.dataset.qtext = questionText;
@@ -345,10 +409,85 @@ export const distributeFeedback = (feedbackData, container, versionIndex = null)
     }
 };
 
+/** Overall value of the shown version, in the version header and as a badge in the card header. */
+function zeigeGesamtwert(container) {
+    const entry = container._aktuellerEintrag;
+    const card = container.closest('.student-card');
+    const neu = eintragSkala5(entry);
+    const g = neu ? gesamtwert(entry.results) : null;
+    // The evaluator recomputes `gesamt` on every edit; the copy in memory follows, so that a
+    // release (feedback/{pairDoc}) carries the current value.
+    if (g && entry) entry.gesamt = { ...g, skala: SKALA };
+    const headerEl = container.querySelector('.feedback-controls-header .gesamt-wert');
+    if (headerEl) {
+        headerEl.textContent = g ? `Gesamt ${gesamtText(g)}` : (entry?.results?.length ? 'Altformat 0–3' : '');
+        headerEl.style.color = g ? farbe(g.wert, SKALA) : '#9ca3af';
+        headerEl.title = g
+            ? `Gesamtwert über ${g.fragen} Frage(n), Vollständigkeit doppelt: (2·ΣV + ΣK) / (3·n). Unbeantwortete zählen mit 0.`
+            : 'Bewertung vor dem 06.11.2026: Punkte 0–3 = Korrektheit, kein Gesamtwert';
+    }
+    const stats = card?.querySelector('.student-stats');
+    if (stats) {
+        let badge = stats.querySelector('.gesamt-badge');
+        if (!g) { badge?.remove(); return; }
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'gesamt-badge';
+            badge.style.cssText = 'color:white; border-radius:12px; padding:3px 8px; font-size:0.75em; font-weight:bold; cursor:help;';
+            const btn = stats.querySelector('.live-feedback-btn');
+            stats.insertBefore(badge, btn || null);
+        }
+        badge.textContent = `Σ ${gesamtText(g)}`;
+        badge.style.background = farbe(g.wert, SKALA);
+        badge.title = 'Gesamtwert (summativ, 0–5, Vollständigkeit doppelt)';
+    }
+}
+
+function setzeWerteImSlot(slot, item) {
+    slot.dataset.skala = String(skalaVon(item));
+    if (istSkala5(item)) {
+        slot.dataset.completeness = String(item.completeness_score ?? '');
+        slot.dataset.correctness = String(item.correctness_score ?? '');
+        slot.dataset.elementsTotal = String(item.elements_total ?? '');
+        slot.dataset.elementsFound = String(item.elements_found ?? '');
+    } else {
+        delete slot.dataset.completeness;
+        delete slot.dataset.correctness;
+        delete slot.dataset.elementsTotal;
+        delete slot.dataset.elementsFound;
+    }
+}
+
+const badgeStyle = (bg) => `background:${bg}; color:white; padding:1px 6px; border-radius:4px; font-size:0.8em; font-weight:bold; white-space:nowrap;`;
+
+/** The number badges of one result: V and K on 0-5, or the old «Punkte x/3». Numbers only, no model text. */
+function wertBadges(item) {
+    if (istSkala5(item)) {
+        const v = Number(item.completeness_score) || 0;
+        const k = Number(item.correctness_score) || 0;
+        const el = (Number.isInteger(item.elements_total) && Number.isInteger(item.elements_found))
+            ? ` (${item.elements_found} von ${item.elements_total})` : '';
+        const unsicher = item.unsicher
+            ? `<span class="wert-unsicher" title="Modellantwort unvollständig, Zahl ersetzt – bitte prüfen" style="font-size:0.8em;">⚠️</span>` : '';
+        const uebernommen = item.uebernommen
+            ? `<span class="wert-uebernommen" title="Antwort seit der letzten Bewertung unverändert: Werte übernommen" style="font-size:0.75em; color:#9ca3af;">↺</span>` : '';
+        return `<span class="wert-v" style="${badgeStyle(farbe(v, SKALA))}" title="Vollständigkeit: Elemente der Musterlösung">Vollständigkeit ${v}/5${el}</span>
+            <span class="wert-k" style="${badgeStyle(farbe(k, SKALA))}" title="Korrektheit: nur Sachfehler senken">Korrektheit ${k}/5</span>
+            <span class="wert-score" style="font-size:0.75em; color:#6b7280; white-space:nowrap;" title="Punkte = round((2·V + K) / 3); das geht bei «Punkte» an die Lernenden">= ${escapeHtml(item.score)}/5</span>
+            ${unsicher}${uebernommen}`;
+    }
+    return `<span class="wert-alt" style="${badgeStyle(farbe(item.score, 3))}" title="Altformat: Korrektheit 0–3 (Bewertung vor dem 06.11.2026)">
+                Punkte: ${escapeHtml(item.score)}/3
+            </span>`;
+}
+
+const OK_TEXTE = {
+    alt: { concise: '✔️ Alles korrekt.', detailed: '✔️ Alles korrekt.' },
+    neu: { concise: '✔️ vollständig', detailed: 'Vollständig und sachlich korrekt.' },
+};
+
 function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = null) {
-    let color = '#ef4444';
-    if (item.score === 2) color = '#f59e0b';
-    if (item.score === 3) color = '#22c55e';
+    const neu = istSkala5(item);
 
     const editedMark = item.manually_edited
         ? `<span style="font-size:0.7em; color:#9ca3af; margin-left:6px;" title="Manuell bearbeitet">✏️</span>`
@@ -360,13 +499,11 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
 
     slot.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-            <span style="background:${color}; color:white; padding:1px 6px; border-radius:4px; font-size:0.8em; font-weight:bold;" title="Korrektheit (0-3)">
-                Punkte: ${escapeHtml(item.score)}
-            </span>
+            ${wertBadges(item)}
             <span style="color:#334155; font-weight:600; font-size:0.95em;">${escapeHtml(item.concise_feedback)}</span>
             ${editedMark}
             ${undoBtn}
-            <button class="feedback-ok-btn" title="Alles korrekt (Score 3)" style="margin-left:auto; background:none; border:1px solid #d1fae5; cursor:pointer; font-size:0.75em; color:#16a34a; padding:1px 6px; border-radius:3px; line-height:1.4; white-space:nowrap;">✔️ OK</button>
+            <button class="feedback-ok-btn" title="${neu ? 'Vollständig und korrekt (5/5)' : 'Alles korrekt (Score 3)'}" style="margin-left:auto; background:none; border:1px solid #d1fae5; cursor:pointer; font-size:0.75em; color:#16a34a; padding:1px 6px; border-radius:3px; line-height:1.4; white-space:nowrap;">✔️ OK</button>
             <button class="feedback-edit-btn" title="Feedback bearbeiten" style="background:none; border:none; cursor:pointer; font-size:0.85em; color:#9ca3af; padding:1px 5px; border-radius:3px; line-height:1;">✏️</button>
         </div>
         <div style="font-size:0.9em; color:#555; background:white; padding:8px; border-left:3px solid #e2e8f0; margin-top:5px;">${escapeHtml(item.detailed_feedback)}</div>
@@ -389,7 +526,8 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
             const assignmentId = document.getElementById('assignment-select')?.value || '';
             const studentName = card?.dataset.studentName || '';
 
-            const result = await updateFeedback(className, assignmentId, studentName, item.question_id, prevSnapshot.score, prevSnapshot.concise_feedback, prevSnapshot.detailed_feedback);
+            const werte = neu ? { completeness_score: prevSnapshot.completeness_score, correctness_score: prevSnapshot.correctness_score } : null;
+            const result = await updateFeedback(className, assignmentId, studentName, item.question_id, prevSnapshot.score, prevSnapshot.concise_feedback, prevSnapshot.detailed_feedback, werte);
 
             if (result.error) {
                 btn.disabled = false;
@@ -398,6 +536,12 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
             }
 
             item.score = prevSnapshot.score;
+            if (neu) {
+                item.completeness_score = prevSnapshot.completeness_score;
+                item.correctness_score = prevSnapshot.correctness_score;
+                if (prevSnapshot.unsicher) item.unsicher = true;
+            }
+            setzeWerteImSlot(slot, item);
             item.concise_feedback = prevSnapshot.concise_feedback;
             item.detailed_feedback = prevSnapshot.detailed_feedback;
             item.manually_edited = prevSnapshot.manually_edited;
@@ -405,6 +549,7 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
             slot.dataset.concise = prevSnapshot.concise_feedback;
             slot.dataset.detailed = prevSnapshot.detailed_feedback;
 
+            zeigeGesamtwert(container);   // first: the release copies the refreshed `gesamt`
             await republishIfReleased(card, assignmentId, feedbackData);
             renderFeedbackSlot(slot, item, feedbackData, container); // no prevSnapshot = undo button gone
         });
@@ -422,9 +567,15 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
         const studentName = card?.dataset.studentName || '';
 
         // Snapshot before overwriting
-        const prev = { score: item.score, concise_feedback: item.concise_feedback, detailed_feedback: item.detailed_feedback, manually_edited: item.manually_edited };
+        const prev = {
+            score: item.score, concise_feedback: item.concise_feedback, detailed_feedback: item.detailed_feedback, manually_edited: item.manually_edited,
+            completeness_score: item.completeness_score, correctness_score: item.correctness_score, unsicher: item.unsicher,
+        };
+        const texte = neu ? OK_TEXTE.neu : OK_TEXTE.alt;
+        const top = neu ? SKALA : 3;
+        const werte = neu ? { completeness_score: SKALA, correctness_score: SKALA } : null;
 
-        const result = await updateFeedback(className, assignmentId, studentName, item.question_id, 3, '✔️ Alles korrekt.', '✔️ Alles korrekt.');
+        const result = await updateFeedback(className, assignmentId, studentName, item.question_id, top, texte.concise, texte.detailed, werte);
 
         if (result.error) {
             btn.disabled = false;
@@ -432,14 +583,21 @@ function renderFeedbackSlot(slot, item, feedbackData, container, prevSnapshot = 
             return;
         }
 
-        item.score = 3;
-        item.concise_feedback = '✔️ Alles korrekt.';
-        item.detailed_feedback = '✔️ Alles korrekt.';
+        item.score = top;
+        if (neu) {
+            item.completeness_score = SKALA;
+            item.correctness_score = SKALA;
+            delete item.unsicher;
+        }
+        item.concise_feedback = texte.concise;
+        item.detailed_feedback = texte.detailed;
         item.manually_edited = true;
-        slot.dataset.score = 3;
-        slot.dataset.concise = '✔️ Alles korrekt.';
-        slot.dataset.detailed = '✔️ Alles korrekt.';
+        slot.dataset.score = top;
+        slot.dataset.concise = texte.concise;
+        slot.dataset.detailed = texte.detailed;
+        setzeWerteImSlot(slot, item);
 
+        zeigeGesamtwert(container);   // first: the release copies the refreshed `gesamt`
         await republishIfReleased(card, assignmentId, feedbackData);
         renderFeedbackSlot(slot, item, feedbackData, container, prev);
     });
@@ -449,6 +607,7 @@ async function republishIfReleased(card, assignmentId, feedbackData) {
     const publishPanel = card?.querySelector('.publish-panel');
     const releaseBtn = publishPanel?.querySelector('.release-toggle-btn');
     if (releaseBtn && releaseBtn.textContent.includes('Zurückziehen')) {
+        if (!SUMMATIV_FUER_LERNENDE && eintragSkala5(getCurrentFeedbackItem(feedbackData))) return;   // never re-release 0-5
         const studentKey = card.dataset.studentKey;
         const settings = {
             kurzbericht: publishPanel.querySelector('.release-check-kurz')?.checked ?? true,
@@ -464,17 +623,25 @@ async function republishIfReleased(card, assignmentId, feedbackData) {
 }
 
 function renderFeedbackEditMode(slot, item, feedbackData, container) {
-    const scoreOptions = [0, 1, 2, 3].map(v =>
-        `<option value="${v}" ${v === item.score ? 'selected' : ''}>${v}</option>`
+    const neu = istSkala5(item);
+    const options = (max, current) => Array.from({ length: max + 1 }, (_, v) =>
+        `<option value="${v}" ${v === Number(current) ? 'selected' : ''}>${v}</option>`
     ).join('');
+    const selectStyle = 'padding:2px 6px; border-radius:4px; border:1px solid #d1d5db; font-weight:bold;';
+    const labelStyle = 'font-size:0.8em; font-weight:600; color:#92400e; white-space:nowrap;';
+    const zahlen = neu
+        ? `<label style="${labelStyle}">Vollständigkeit (0–5):</label>
+                <select class="edit-completeness" style="${selectStyle}">${options(SKALA, item.completeness_score)}</select>
+                <label style="${labelStyle}">Korrektheit (0–5):</label>
+                <select class="edit-correctness" style="${selectStyle}">${options(SKALA, item.correctness_score)}</select>
+                <span class="edit-score-preview" style="font-size:0.8em; color:#6b7280;"></span>`
+        : `<label style="${labelStyle}">Punkte (0–3, Altformat):</label>
+                <select class="edit-score" style="${selectStyle}">${options(3, item.score)}</select>`;
 
     slot.innerHTML = `
         <div style="display:flex; flex-direction:column; gap:6px; padding:8px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px;">
-            <div style="display:flex; align-items:center; gap:8px;">
-                <label style="font-size:0.8em; font-weight:600; color:#92400e; white-space:nowrap;">Punkte (0–3):</label>
-                <select class="edit-score" style="padding:2px 6px; border-radius:4px; border:1px solid #d1d5db; font-weight:bold;">
-                    ${scoreOptions}
-                </select>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                ${zahlen}
             </div>
             <div style="display:flex; flex-direction:column; gap:2px;">
                 <label style="font-size:0.8em; font-weight:600; color:#92400e;">Kurzbericht:</label>
@@ -499,6 +666,19 @@ function renderFeedbackEditMode(slot, item, feedbackData, container) {
     slot.querySelector('.edit-concise').value = String(item.concise_feedback ?? '');
     slot.querySelector('.edit-detailed').value = String(item.detailed_feedback ?? '');
 
+    if (neu) {
+        const vSel = slot.querySelector('.edit-completeness');
+        const kSel = slot.querySelector('.edit-correctness');
+        const preview = () => {
+            // completeness 0 means correctness 0 (as the evaluator enforces)
+            if (vSel.value === '0') kSel.value = '0';
+            slot.querySelector('.edit-score-preview').textContent = `Punkte = ${scoreAus(vSel.value, kSel.value)}/5`;
+        };
+        vSel.addEventListener('change', preview);
+        kSel.addEventListener('change', preview);
+        preview();
+    }
+
     slot.querySelector('.edit-cancel-btn').addEventListener('click', (e) => {
         e.stopPropagation();
         renderFeedbackSlot(slot, item, feedbackData, container);
@@ -507,7 +687,9 @@ function renderFeedbackEditMode(slot, item, feedbackData, container) {
     slot.querySelector('.edit-save-btn').addEventListener('click', async (e) => {
         e.stopPropagation();
         const statusEl = slot.querySelector('.edit-status');
-        const newScore = parseInt(slot.querySelector('.edit-score').value);
+        const newV = neu ? parseInt(slot.querySelector('.edit-completeness').value) : null;
+        const newK = neu ? (newV === 0 ? 0 : parseInt(slot.querySelector('.edit-correctness').value)) : null;
+        const newScore = neu ? scoreAus(newV, newK) : parseInt(slot.querySelector('.edit-score').value);
         const newConcise = slot.querySelector('.edit-concise').value.trim();
         const newDetailed = slot.querySelector('.edit-detailed').value.trim();
 
@@ -519,7 +701,8 @@ function renderFeedbackEditMode(slot, item, feedbackData, container) {
         const assignmentId = document.getElementById('assignment-select')?.value || '';
         const studentName = card?.dataset.studentName || '';
 
-        const result = await updateFeedback(className, assignmentId, studentName, item.question_id, newScore, newConcise, newDetailed);
+        const werte = neu ? { completeness_score: newV, correctness_score: newK } : null;
+        const result = await updateFeedback(className, assignmentId, studentName, item.question_id, newScore, newConcise, newDetailed, werte);
 
         if (result.error) {
             statusEl.textContent = `❌ ${result.error}`;
@@ -528,6 +711,11 @@ function renderFeedbackEditMode(slot, item, feedbackData, container) {
 
         // Update in-memory item
         item.score = newScore;
+        if (neu) {
+            item.completeness_score = newV;
+            item.correctness_score = newK;
+            delete item.unsicher;
+        }
         item.concise_feedback = newConcise;
         item.detailed_feedback = newDetailed;
         item.manually_edited = true;
@@ -536,7 +724,9 @@ function renderFeedbackEditMode(slot, item, feedbackData, container) {
         slot.dataset.score = newScore;
         slot.dataset.concise = newConcise;
         slot.dataset.detailed = newDetailed;
+        setzeWerteImSlot(slot, item);
 
+        zeigeGesamtwert(container);   // first: the release copies the refreshed `gesamt`
         await republishIfReleased(card, assignmentId, feedbackData);
         renderFeedbackSlot(slot, item, feedbackData, container);
     });

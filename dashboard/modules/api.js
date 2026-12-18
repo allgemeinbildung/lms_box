@@ -20,6 +20,7 @@ import { signIn as accountSignIn } from '../../js/api.js';     // same username 
 import {
     liveDb, doc, getDoc, getDocs, collection, query, where, onSnapshot, writeBatch, serverTimestamp,
 } from './firestore.js';
+import { SKALA, istSkala5, eintragSkala5 } from './bewertung.js';
 
 const EVALUATOR_URL = 'http://localhost:5000';
 
@@ -349,6 +350,81 @@ export const fetchDraftContent = async (path) => {
     }
 };
 
+// ---- area «Summative Bewertung» (CONTRACT.md, «Summative assessment») ----------------------
+
+/** Roster members of one class: `[{ uid, name }]`, name = the display name used everywhere else. */
+export const classMembers = (classId) => [...(classIndex.get(classId) || new Map())]
+    .map(([uid, name]) => ({ uid, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
+
+/** The published assignment ids (the `assignments` collection), sorted by number. */
+export const listAssignmentIds = async () => {
+    await watchAssignments();
+    return [...published.ids].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+};
+
+/**
+ * The drafts of one page (assignmentId) for the roster members of one class, read once:
+ * `Map(uid -> { data, stand })` with `data` in the fetchDraftContent shape and `stand` the newest
+ * `updatedAt` (ISO) or null. Asked for by uid, at most 30 per query, never by the draft's classId.
+ */
+export const fetchClassPageDrafts = async (classId, assignmentId) => {
+    const uids = [...(classIndex.get(classId) || new Map()).keys()];
+    const byUid = new Map();
+    for (let i = 0; i < uids.length; i += IN_LIMIT) {
+        const chunk = uids.slice(i, i + IN_LIMIT);
+        const snap = await getDocs(query(collection(liveDb, 'drafts'),
+            where('uid', 'in', chunk), where('assignmentId', '==', assignmentId)));
+        snap.forEach((d) => {
+            const x = d.data();
+            if (!chunk.includes(x.uid) || x.assignmentId !== assignmentId || typeof x.subId !== 'string') return;
+            if (!byUid.has(x.uid)) byUid.set(x.uid, []);
+            byUid.get(x.uid).push(x);
+        });
+    }
+    const out = new Map();
+    for (const [uid, docs] of byUid) {
+        const subs = {};
+        let newest = 0;
+        for (const d of docs) {
+            subs[d.subId] = { title: String(d.title || d.subId), type: d.type || 'quill',
+                questions: Array.isArray(d.questions) ? d.questions : [], answers: Array.isArray(d.answers) ? d.answers : [] };
+            newest = Math.max(newest, d.updatedAt?.toMillis?.() || 0);
+        }
+        out.set(uid, { data: { assignments: { [assignmentId]: subs } }, stand: newest ? new Date(newest).toISOString() : null });
+    }
+    return out;
+};
+
+const postEvaluator = async (route, body, timeoutMs = 120000) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(`${EVALUATOR_URL}${route}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify(body),
+        });
+        let data = null;
+        try { data = await response.json(); } catch { data = null; }
+        if (!response.ok || !data || data.error) return { error: data?.error || `HTTP ${response.status}` };
+        return data;
+    } catch (e) {
+        if (e.name === 'AbortError') return { error: `Timeout nach ${Math.round(timeoutMs / 1000)}s` };
+        return { error: 'Evaluator nicht erreichbar (localhost:5000)' };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** `{ status, data: record, kategorien }` or `{ error }`. */
+export const summativAssess = (className, assignmentId, studentName, studentData, entwurfStand) =>
+    postEvaluator('/summativ_assess', { className, assignmentId, studentName, studentData, entwurfStand });
+/** `{ data: { [name]: record }, kategorien }` or `{ error }`. */
+export const summativGet = (className, assignmentId, studentNames) =>
+    postEvaluator('/summativ_get', { className, assignmentId, studentNames }, 30000);
+/** `{ status, data: record, kategorien }` or `{ error }` (an invariant is broken: nothing saved). */
+export const summativUpdate = (className, assignmentId, studentName, questionId, abzuege) =>
+    postEvaluator('/summativ_update', { className, assignmentId, studentName, questionId, abzuege }, 30000);
+
 // ---- feedback: feedback/{pairDoc} and its released copy -------------------------------
 
 const NAME_KEYS = ['student_name', 'studentName', 'class_name', 'className'];
@@ -368,12 +444,28 @@ const normalizeSettings = (s) => ({
     loesung: s?.loesung === true,
 });
 
-/** CONTRACT.md, "Release filter": what a student may see of one result. */
+/** An integer 0..5 or null. */
+const wert05 = (v) => (Number.isInteger(v) && v >= 0 && v <= SKALA ? v : null);
+
+/**
+ * CONTRACT.md, "Release filter" and "Release of a 0–5 entry": what a student may see of one
+ * result. `skala` always (format mark); the two parts of `score` only with «Punkte»; the
+ * element counts, `unsicher` and `uebernommen` never.
+ */
 function releaseFilter(results, settings) {
     return (Array.isArray(results) ? results : []).map((item) => {
         const out = { question_id: item.question_id };
         if (item.question_text !== undefined) out.question_text = item.question_text;
         if (settings.punkte && item.score !== undefined) out.score = item.score;
+        if (istSkala5(item)) {
+            out.skala = SKALA;
+            if (settings.punkte) {
+                const v = wert05(item.completeness_score);
+                const k = wert05(item.correctness_score);
+                if (v !== null) out.completeness_score = v;
+                if (k !== null) out.correctness_score = k;
+            }
+        }
         if (settings.kurzbericht && item.concise_feedback !== undefined) out.concise_feedback = item.concise_feedback;
         if (settings.ausfuehrlich) {
             let detail = String(item.detailed_feedback || '');
@@ -403,8 +495,22 @@ export const publishFeedback = async (targetStudentKey, assignmentId, feedbackDa
         });
         const releasedRef = doc(liveDb, 'feedbackReleased', id);
         if (released) {
-            const copy = { uid, assignmentId, results: releaseFilter(data.results, settings), releaseSettings: settings };
+            const copy = {
+                uid, assignmentId, results: releaseFilter(data.results, settings), releaseSettings: settings,
+                publishedAt: serverTimestamp(),   // «Bewertet am» when date_str carries no date
+            };
             if (data.date_str !== undefined) copy.date_str = data.date_str;
+            if (eintragSkala5(data)) {
+                copy.skala = SKALA;
+                // The overall value of the whole assignment (computed before empty answers were
+                // filtered out, see getFilteredFeedbackData), released with «Punkte» only.
+                const g = data.gesamt;
+                if (settings.punkte && g && Number.isFinite(g.wert) && g.wert >= 0 && g.wert <= SKALA
+                    && Number.isInteger(g.prozent) && g.prozent >= 0 && g.prozent <= 100
+                    && Number.isInteger(g.fragen) && g.fragen > 0) {
+                    copy.gesamt = { wert: g.wert, prozent: g.prozent, fragen: g.fragen, skala: SKALA };
+                }
+            }
             batch.set(releasedRef, copy);
         } else {
             batch.delete(releasedRef);
@@ -529,20 +635,29 @@ export const getFeedback = async (className, assignmentId, studentName) => {
     }
 };
 
-export const updateFeedback = async (className, assignmentId, studentName, questionId, score, conciseFeedback, detailedFeedback) => {
+/**
+ * `werte` only for results on the 0-5 scale: `{ completeness_score, correctness_score }`.
+ * The evaluator then derives `score` and the overall value itself; old 0-3 results take `score`.
+ */
+export const updateFeedback = async (className, assignmentId, studentName, questionId, score, conciseFeedback, detailedFeedback, werte = null) => {
     try {
+        const body = {
+            className,
+            assignmentId,
+            studentName,
+            questionId,
+            score,
+            concise_feedback: conciseFeedback,
+            detailed_feedback: detailedFeedback
+        };
+        if (werte) {
+            body.completeness_score = werte.completeness_score;
+            body.correctness_score = werte.correctness_score;
+        }
         const response = await fetch(`${EVALUATOR_URL}/update_feedback`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                className,
-                assignmentId,
-                studentName,
-                questionId,
-                score,
-                concise_feedback: conciseFeedback,
-                detailed_feedback: detailedFeedback
-            })
+            body: JSON.stringify(body)
         });
         return await response.json();
     } catch (e) {
