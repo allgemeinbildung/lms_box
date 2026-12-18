@@ -277,12 +277,32 @@ export function suspendSaving() {
     for (const { quill } of page?.editors || []) quill.disable();
 }
 
-/** The logout was cancelled: typing again, and one more try for what is still unsaved. */
+/** The logout was cancelled: typing again (unless the sub-assignment is locked), and one more try for what is still unsaved. */
 export function resumeSaving() {
     if (closed !== 'suspended') return;
     closed = false;
-    for (const { quill } of page?.editors || []) quill.enable();
+    for (const { quill } of page?.editors || []) quill.enable(!locked);
     if (hasUnsavedEdits()) enqueueSave();
+}
+
+// ---- lock after a released summative assessment (CONTRACT.md, «Release of a 0–5 entry») -----
+//
+// Read-only editors and nothing else: the lock does not touch the text, the cache, the
+// unsynced marker or the save queue. A save that is already waiting still runs - it carries
+// text the student wrote before the lock. Client side only: the rules still allow the write.
+
+let locked = false;
+
+/** True while this sub-assignment is locked (a 0-5 assessment of it is released). */
+export function isLocked() { return locked; }
+
+/** Locks or unlocks the editors of this page. `html[data-bewertet]` hides the formativ button (index.html). */
+export function setLocked(on) {
+    locked = !!on;
+    if (locked) document.documentElement.dataset.bewertet = '';
+    else delete document.documentElement.dataset.bewertet;
+    if (closed) return;   // a logout keeps the editors disabled; resumeSaving() applies the lock
+    for (const { quill } of page?.editors || []) quill.enable(!locked);
 }
 
 /** The logout happens: from now on this page neither saves nor touches the cache. */
